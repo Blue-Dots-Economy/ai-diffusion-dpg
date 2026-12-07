@@ -101,17 +101,21 @@ session_bootstrap:
       keys:
         name:
           aliases: [contact_name, full_name, candidate_name, name]
-          targets: [stored_name]
+          targets: [campaign_name]
+          type: string
         location:
           aliases: [location, city, district, town]
-          targets: [stored_location]
+          targets: [campaign_location]
+          type: string
         notes:
           aliases: [contact_memory, notes, remarks]
           targets: [campaign_notes]
+          type: string
           max_length: 300
         campaign_id:
           aliases: [campaign_id]
           targets: [campaign_id]
+          type: string
       empty_values: ["", "-", "NA", "N/A", "Not Available", "null", "None"]
 ```
 
@@ -119,10 +123,10 @@ Behaviour:
 
 - Runs on the same first turn and under the same `bootstrap_done` latch as the tool steps. Later turns ignore `user_context`.
 - Reads `TurnInput.metadata.user_context`. The orchestrator passes it into the bootstrap run; `SessionBootstrap.run_sync/run_async` gain a `user_context: dict` argument.
-- Both the sync and stream runners already apply step results **in config order** (the stream runner executes concurrently but folds results in order). A `user_context` step placed after `fetch_profile` therefore overwrites what Signals mapped into the same session field. That is how "campaign wins" is expressed, and putting the step first would make Signals win instead. No new conflict mechanism is needed.
+- Both the sync and stream runners already apply step results **in config order** (the stream runner executes concurrently but folds results in order). If a deployment points a key at a field `fetch_profile` also fills, the step that comes later in config wins. The recommended mapping avoids that overlap entirely and gives campaign values their own `campaign_*` fields (§6.5).
 - For each incoming key, the first canonical key whose `aliases` contains it (case-insensitive match) claims it. If two incoming keys alias the same canonical key, the one listed earlier in `aliases` wins.
 - Values matching `empty_values` (trimmed, case-insensitive) are treated as absent: nothing is written and nothing is overridden. So "Not Available" never replaces a real Signals value.
-- Each value is coerced to the declared type of every target field in the session schema (`string`, `int`, `enum`). A value that fails coercion (e.g. `age: "twenty"`, or an enum value outside the list) is dropped for that target with reason `coerce_failed`.
+- Each key declares its own `type` (`string` default, `int`, `bool`, or `enum` with `values`) in the step. Agent Core can't see the memory-layer schema at runtime, and its `config.py` must stay self-contained, so the step carries its own types. A value that fails coercion (e.g. `age: "twenty"`, or an enum value outside the list) is dropped with reason `coerce_failed`. *(Builder-check call.)*
 - `max_length` per key (default 200) drops longer strings.
 - Unknown keys (no alias match) are dropped with reason `unmapped`.
 - The step does no I/O, can't time out, and never raises into the turn. Its writes go through the same `writes` list as tool steps, so they're persisted by the same `write_session` calls.
@@ -132,9 +136,10 @@ A deployment may also configure only a `user_context` step, with no tool steps. 
 
 ### 6.4 Config validation (`agent_core/src/schema/config.py`)
 
-At load time, `AgentCoreConfig` rejects a `user_context` step when:
+Whether each target is a declared session field (undeclared fields are silently dropped by the memory layer) and whether the step's `type` matches the declared type are **cross-block** checks. They go in `dev-kit/dev_kit/schemas/cross_block_validation.py::_session_bootstrap_rules`, next to the existing `prompt_session_fields` check. At runtime, the memory layer's `write_strict` is the backstop. *(Builder-check call: Agent Core can't load the memory schema.)*
 
-- a target is not a declared session field in the memory schema. This matters because undeclared session fields are silently dropped by the memory layer today;
+At load time, `AgentCoreConfig` itself rejects a `user_context` step when:
+
 - a target is a **protected field**. A field is protected if it falls into any of three groups:
   - **Framework fields, listed in code:** `user_id`, `journey_id`, `bootstrap_done`, `current_subagent_id`, `session_ended`. These aren't domain values, so listing them in code doesn't break the configuration-discipline rule.
   - **Consent fields, derived from config:** every field named in any connector's `invocation_rules.consent_session_fields`. For Blue Dots that's `user_terms`, `user_privacy` and `profile_consent`. A new deployment's consent fields are protected without anyone remembering to list them.
@@ -142,19 +147,24 @@ At load time, `AgentCoreConfig` rejects a `user_context` step when:
 - two canonical keys share an alias;
 - there is more than one `user_context` step.
 
-### 6.5 Where values land, and why `stored_*`
+### 6.5 Where values land: separate `campaign_*` fields
 
-Campaign values are written to the same fields `fetch_profile` already fills (`stored_name`, `stored_location`, …), not to the fields NLU fills from the caller's words (`name`, `location`). This gives the precedence we want without new code:
+Campaign values get **their own session fields** (`campaign_name`, `campaign_location`, …). They don't go into the `stored_*` fields that `fetch_profile` fills, nor into the fields NLU fills from the caller's words. *(Changed after the builder check.)* In blue-dots-kannada-v2, `update_profile` sends `name: "{stored_name}"` back to Signals (`action_gateway.yaml:521`). Writing campaign values into `stored_*` would therefore overwrite existing Signals profiles on every update, which §3 rules out.
 
-| Source | Writes | Precedence |
+Precedence is then expressed where each value is consumed, through the existing fallback lists. Earlier in the list wins:
+
+| Consumer | Fallback order | Effect |
 |---|---|---|
-| Signals profile (`fetch_profile`) | `stored_*` | lowest |
-| Campaign (`user_context`, after `fetch_profile`) | `stored_*` | overrides Signals |
-| Caller on the call (NLU) | `name`, `location`, … | highest, because tools read `[name, stored_name]` with the caller's value first |
+| `save_profile` (create) | `[name, campaign_name, stored_name]` | caller > campaign > Signals |
+| `update_profile` (existing profile) | unchanged (`stored_name`) | campaign never written back |
+| prompts | whatever the deployment's prompt says about `campaign_*` vs `stored_*` | see §10 Q4 |
 
-The existing prompts already treat `stored_*` as "what we have on file, confirm it". For example, `profile_resolve` in blue-dots-kannada-v2 offers `stored_location` back to the caller. Campaign values are therefore confirmed by the caller rather than taken as fact.
+Three properties follow from this:
+- "Campaign overrides Signals" holds wherever both are read.
+- `stored_*` keeps meaning "what's on file in Signals".
+- The caller's own words still win.
 
-A deployment that wants a campaign value treated as caller-stated may target the NLU field instead. That's a config choice, not a code path.
+A deployment that *wants* write-back can target `stored_*` instead and place the step after `fetch_profile`. Config order then makes the campaign win (§6.3). That is a config choice, not a code path.
 
 ### 6.6 User (persistent) memory
 
@@ -164,18 +174,18 @@ Blue Dots uses session scope only. The persistent option exists for deployments 
 
 ### 6.7 Profile creation (Signals payload)
 
-There is no new mechanism. Write connectors already read session values through `session_only_params` fallback lists (first non-empty wins, normalised in `manager_agent.py`). The deployment adds the campaign's target fields as fallbacks.
+There is no new mechanism. Write connectors already read session values through `session_only_params` fallback lists (first non-empty wins, normalised in `manager_agent.py`). The deployment adds the `campaign_*` fields to the create connector's lists.
 
 For blue-dots-kannada-v2 `save_profile`:
 
 ```yaml
 session_only_params:
-  name: [name, stored_name]            # stored_name added
-  location: [location, stored_location] # already present
-  trade: [trade, stored_trade]          # already present
+  name: [name, campaign_name, stored_name]
+  location: [location, campaign_location, stored_location]
+  trade: [trade, stored_trade]
 ```
 
-The caller's words still win (first in the list). The campaign value fills the gap when the caller confirmed rather than restated it.
+Update connectors are left alone.
 
 ### 6.8 Prompt visibility
 
@@ -204,18 +214,16 @@ This shows key names and reasons only, never values. A counter `agent_core.sessi
 
 ## 8. Blue Dots worked example (2 Dec campaign shape)
 
-Input: `contact_name: "Ravi"`, `location: "Dharwad"`, `contact_memory: "Not Available"`, `campaign_id: "ka_kkb_12226"`, `source_uuid: "…"`, `country_code: "+91"`, `caller_number`, `called_number`, `direction`.
+Input: `contact_name: "Ravi"`, `location: "Dharwad"`, `contact_memory: "Not Available"`, `campaign_id: "ka_kkb_12226"`, `source_uuid`, `country_code`, `caller_number`, `called_number`, `direction`.
 
-- `fetch_profile` runs and maps `stored_name = "user"`, `stored_location = "Hubli"` from Signals.
-- `user_context` then runs and applies:
-  - `stored_name = "Ravi"` (overridden)
-  - `stored_location = "Dharwad"` (overridden)
-  - `campaign_id`
-- It drops:
-  - `contact_memory` (empty)
-  - `source_uuid`, `country_code`, `caller_number`, `called_number`, `direction` (unmapped; the phone already arrives as `caller_phone`)
-- `profile_resolve` says "Ravi ಜೀ, …" instead of "user ಜೀ, …".
-- If the caller has no profile and one gets created, `save_profile` sends `name: "Ravi"` unless the caller gave another name.
+- `fetch_profile` maps `stored_name = "user"` and `stored_location = "Hubli"` from Signals.
+- `user_context` applies `campaign_name = "Ravi"`, `campaign_location = "Dharwad"` and `campaign_id`.
+- It drops `contact_memory` (empty) and the other five keys (unmapped; the phone already arrives as `caller_phone`).
+- `stored_*` is untouched, so a profile update during the call doesn't rename the Signals profile.
+- If no live profile exists and one is created, `save_profile` sends `name: "Ravi"` and `location: "Dharwad"`, unless the caller gave others.
+- Whether the bot *uses* "Ravi" or "Dharwad" in conversation depends on the prompt and routing changes in §10 Q4.
+
+The memory schema for kannada-v2 must declare `campaign_name`, `campaign_location`, `campaign_notes` and `campaign_id` as session strings.
 
 ## 9. Testing
 
@@ -247,6 +255,15 @@ Input: `contact_name: "Ravi"`, `location: "Dharwad"`, `contact_memory: "Not Avai
 1. Should campaign values ever update an **existing** Signals profile (e.g. a corrected name)? Not now. Today they only reach Signals through a create.
 2. Per-key `on_conflict: keep_existing` (Signals wins for that key) is a likely next step. Config order already covers the global case, so it's left out until someone needs it.
 3. Does VoicERA send custom variables on the LLM request today, and under which field? This needs confirming before the bridge work is scheduled.
+   - The Agent Core part is planned first. Bridge extraction waits for VoicERA's answer, because the transport shape is the one thing it depends on. *(My call.)*
+   - VoicERA did send `call_id` on every 2 Dec call (sessions are `phone:<call uuid>`). So the `bootstrap_done` latch is per call, and campaign values can't be skipped by a stale session.
+4. **(For Aniket.)** For Blue Dots, is success that the bot stops asking for name and town, or only that the values reach session state and the created profile? The current kannada-v2 prompts assume three things:
+   - `stored_*` comes only from a live Signals profile;
+   - the no-profile path asks for the town from scratch;
+   - `job_match` routing needs the caller-stated `location`.
+   
+   The first goal needs prompt and routing changes in `profile_resolve` and `profile_setup`, plus new scenarios. The second is config only.
+5. **(For Aniket.)** Which configs get the mapping, and on which branch? kannada-v2 exists only on the unmerged `feat/blue-dots-kannada-config`. The Hindi `blue-dots` config also runs `fetch_profile`.
 
 ## 10a. Dev-kit sync (required by `.claude/rules/runtime-devkit-sync.md`)
 
