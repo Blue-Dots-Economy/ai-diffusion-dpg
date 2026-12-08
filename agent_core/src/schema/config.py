@@ -1095,10 +1095,18 @@ class MemoryToolConfig(BaseModel):
     fields: dict[str, MemoryToolField] = Field(min_length=1)
 
 
-FRAMEWORK_PROTECTED_TARGETS: frozenset[str] = frozenset(
-    {"user_id", "journey_id", "bootstrap_done", "current_subagent_id", "session_ended"}
-)
-"""Session fields the framework owns; a ``user_context`` key may never target them."""
+FRAMEWORK_PROTECTED_TARGETS: frozenset[str] = frozenset({
+    "user_id", "journey_id", "bootstrap_done", "current_subagent_id", "session_ended",
+    # Consent gate: a "saved" value skips the consent prompt and records consent.
+    "user_storage_mode",
+    # Turn / lifecycle bookkeeping written by the orchestrator and TurnAssembler.
+    "turn_count", "user_state", "is_returning", "pending_user_message",
+    "pending_normalised_input", "handoff_status", "opening_phrase_emitted",
+})
+"""Session fields the framework owns; a ``user_context`` key may never target them.
+
+Campaign data must never set consent or identity fields (session user context spec).
+"""
 
 DEFAULT_USER_CONTEXT_EMPTY_VALUES: list[str] = ["", "-", "NA", "N/A", "Not Available", "null", "None"]
 """Values (trimmed, case-insensitive) treated as "no data" by the ``user_context`` step."""
@@ -1342,7 +1350,7 @@ class MergedConfig(BaseModel):
         """
         c = self.connectors
         protected = set(FRAMEWORK_PROTECTED_TARGETS) | set(step.protected_targets)
-        for conn in [*c.read, *c.write, *c.identity]:
+        for conn in [*c.read, *c.write, *c.identity, *c.internal]:
             protected.update(conn.invocation_rules.consent_session_fields)
         seen: dict[str, str] = {}
         for name, key in step.keys.items():

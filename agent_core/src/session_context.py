@@ -99,7 +99,8 @@ def protected_targets(config: dict | None, step: dict) -> frozenset[str]:
 
     Mirrors the load-time check in ``MergedConfig._check_user_context_step``:
     framework fields, every connector's ``invocation_rules.consent_session_fields``
-    (read, write and identity connectors), and the step's ``protected_targets``.
+    (read, write, identity and internal connectors — every group the runtime
+    consent check covers), and the step's ``protected_targets``.
 
     Args:
         config: Merged agent_core config dict.
@@ -110,7 +111,7 @@ def protected_targets(config: dict | None, step: dict) -> frozenset[str]:
     """
     protected = set(FRAMEWORK_PROTECTED_TARGETS) | set(step.get("protected_targets") or [])
     connectors = (config or {}).get("connectors") or {}
-    for group in ("read", "write", "identity"):
+    for group in ("read", "write", "identity", "internal"):
         for conn in connectors.get(group) or []:
             rules = (conn or {}).get("invocation_rules") or {}
             protected.update(rules.get("consent_session_fields") or [])

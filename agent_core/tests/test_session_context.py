@@ -141,3 +141,16 @@ def test_same_normalised_key_twice_is_not_dropped_as_duplicate():
     o = apply_user_context(_step(), {"Contact-Name": "A", "contact_name": "B"}, {})
     assert o.writes == [("session", "campaign_name", "A")]
     assert o.applied == ["name"] and o.dropped == {}
+
+
+def test_user_storage_mode_dropped_as_protected_at_runtime():
+    """A consent-gate target slipped past load is still dropped by the runtime protected set."""
+    from src.session_context import protected_targets
+
+    keys = {"mode": {"aliases": ["mode"], "targets": ["user_storage_mode"]}}
+    cfg = {"type": "user_context", "keys": {
+        k: {"type": "string", "values": [], "max_length": 200, "scope": "session", **v}
+        for k, v in keys.items()}, "empty_values": [], "protected_targets": []}
+    s = UserContextStep.from_config(cfg, protected_targets({}, cfg))
+    o = apply_user_context(s, {"mode": "saved"}, {})
+    assert o.writes == [] and o.dropped == {"mode": "protected"}

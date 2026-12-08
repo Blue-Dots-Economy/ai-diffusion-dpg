@@ -1083,3 +1083,43 @@ def test_user_context_rejects_bool_type_and_empty_keys():
 def test_tool_step_still_requires_read_connector():
     with pytest.raises(ValueError, match="is not a read connector"):
         MergedConfig.validate_full(_boot([{"type": "tool", "tool": "ghost"}, _uc()]))
+
+
+@pytest.mark.parametrize("target", [
+    "user_storage_mode", "turn_count", "user_state", "is_returning", "pending_user_message",
+    "pending_normalised_input", "handoff_status", "opening_phrase_emitted",
+])
+def test_user_context_rejects_framework_owned_session_keys(target):
+    keys = {"k": {"aliases": ["k"], "targets": [target]}}
+    with pytest.raises(ValueError, match="protected"):
+        MergedConfig.validate_full(_boot([_uc(keys)]))
+
+
+def test_user_context_rejects_consent_field_on_internal_connector():
+    cfg = _boot([_uc({"k": {"aliases": ["k"], "targets": ["kb_terms"]}})])
+    cfg["connectors"]["internal"] = [{"name": "knowledge_retrieval", "route": "ke",
+                                      "invocation_rules": {"consent_session_fields": ["kb_terms"]}}]
+    with pytest.raises(ValueError, match="protected"):
+        MergedConfig.validate_full(cfg)
+
+
+def test_load_time_and_runtime_protected_sets_agree():
+    """Drift guard: every connector group's consent fields are protected at load AND at runtime."""
+    from src.session_context import protected_targets
+
+    groups = {"read": "r_consent", "write": "w_consent", "identity": "i_consent", "internal": "n_consent"}
+    cfg = _boot([_uc()],
+                read=[{"name": "fetch_profile", "invocation_rules": {"consent_session_fields": ["r_consent"]}}],
+                write=[{"name": "save", "invocation_rules": {"consent_session_fields": ["w_consent"]}}],
+                identity=[{"name": "who", "invocation_rules": {"consent_session_fields": ["i_consent"]}}])
+    cfg["connectors"]["internal"] = [{"name": "knowledge_retrieval", "route": "ke",
+                                      "invocation_rules": {"consent_session_fields": ["n_consent"]}}]
+    step = cfg["session_bootstrap"]["steps"][0]
+    runtime = protected_targets(cfg, step)
+    for group, field in groups.items():
+        assert field in runtime, group
+        bad = copy.deepcopy(cfg)
+        bad["session_bootstrap"]["steps"][0]["keys"]["city"]["targets"] = [field]
+        with pytest.raises(ValueError, match="protected"):
+            MergedConfig.validate_full(bad)
+    assert "user_storage_mode" in runtime
