@@ -1,7 +1,7 @@
 # Session user context: campaign data into memory on the first turn
 
 Date: 2026-12-07
-Status: draft, awaiting review
+Status: approved 2026-12-08
 Packages touched: `reach_layer/bridge`, `agent_core`, `memory_layer` (schema only), `dev-kit/configs/*`
 
 ## 1. Why
@@ -254,16 +254,9 @@ The memory schema for kannada-v2 must declare `campaign_name`, `campaign_locatio
 
 1. Should campaign values ever update an **existing** Signals profile (e.g. a corrected name)? Not now. Today they only reach Signals through a create.
 2. Per-key `on_conflict: keep_existing` (Signals wins for that key) is a likely next step. Config order already covers the global case, so it's left out until someone needs it.
-3. Does VoicERA send custom variables on the LLM request today, and under which field? This needs confirming before the bridge work is scheduled.
-   - The Agent Core part is planned first. Bridge extraction waits for VoicERA's answer, because the transport shape is the one thing it depends on. *(My call.)*
-   - VoicERA did send `call_id` on every 2 Dec call (sessions are `phone:<call uuid>`). So the `bootstrap_done` latch is per call, and campaign values can't be skipped by a stale session.
-4. **(For Aniket.)** For Blue Dots, is success that the bot stops asking for name and town, or only that the values reach session state and the created profile? The current kannada-v2 prompts assume three things:
-   - `stored_*` comes only from a live Signals profile;
-   - the no-profile path asks for the town from scratch;
-   - `job_match` routing needs the caller-stated `location`.
-   
-   The first goal needs prompt and routing changes in `profile_resolve` and `profile_setup`, plus new scenarios. The second is config only.
-5. **(For Aniket.)** Which configs get the mapping, and on which branch? kannada-v2 exists only on the unmerged `feat/blue-dots-kannada-config`. The Hindi `blue-dots` config also runs `fetch_profile`.
+3. **Answered (8 Dec):** VoicERA sends `contact_name` and `location` today as top-level `metadata` keys. We keep the `metadata.user_context` shape (§6.1), and Aniket is asking them to move the keys. `call_id` is present on every call.
+4. **Decided:** both goals, as two plans. Plan 1 is the generic mechanism (bridge, Agent Core, dev-kit) plus the kannada-v2 mapping and memory schema. Plan 2 is the kannada-v2 prompt and routing changes, so the bot uses `campaign_name` / `campaign_location` and offers the town for confirmation instead of asking from scratch.
+5. **Decided:** the mapping goes into kannada-v2 only, on top of `feat/blue-dots-kannada-config`. The Hindi `blue-dots` config waits for a Hindi campaign.
 
 ## 10a. Dev-kit sync (required by `.claude/rules/runtime-devkit-sync.md`)
 
