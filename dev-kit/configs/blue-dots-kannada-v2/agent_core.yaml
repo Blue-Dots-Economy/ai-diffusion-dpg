@@ -662,13 +662,17 @@ connectors:
         # `[ಬಳಕೆದಾರರ ಹೆಸರು]` (Hindi original: "user's name") — a permanent record under a name its owner
         # never gave, which no later call can tell from a real one.
         #
-        # Listed here, the caller's own spoken name (an NLU slot, carried in
-        # `known_fields`) is what gets sent, and a name nobody supplied is
-        # DROPPED. The save then fails loudly with the upstream's own
-        # "name required", `on_failure` below is spoken, and the model asks the
-        # question it should have asked. A refused write beats a fabricated one.
+        # Listed here, `name` is the caller's own spoken name (an NLU slot,
+        # carried in `known_fields`) first, else the name the campaign sent in
+        # `metadata.user_context` (`campaign_name`), else DROPPED — never a
+        # placeholder. `stored_name` is deliberately not a fallback: stored_*
+        # values only exist for a live profile, so on this create path it is
+        # empty or a placeholder like "user". With no name, the save fails
+        # loudly with the upstream's own "name required", `on_failure` below is
+        # spoken, and the model asks the question it should have asked. A
+        # refused write beats a fabricated one.
         session_only_params:
-          name:             [name, campaign_name, stored_name]
+          name:             [name, campaign_name]
           gender:           [gender]
           age:              [age]
           work_experience:  [work_experience]

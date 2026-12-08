@@ -47,7 +47,9 @@ def test_kannada_v2_user_context_mapping():
     save = [p for p in spo if "work_experience" in p]
     assert save, "save_profile session_only_params not found"
     for p in save:
-        assert p["name"] == ["name", "campaign_name", "stored_name"]
+        # stored_name only exists for live profiles; on the create path it is
+        # empty or a placeholder, so it must never be a save_profile fallback.
+        assert p["name"] == ["name", "campaign_name"]
         assert p["location"] == ["location", "campaign_location", "stored_location"]
 
 
