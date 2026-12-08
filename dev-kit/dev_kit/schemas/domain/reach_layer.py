@@ -163,6 +163,14 @@ class McpChannelSection(BaseModel):
     callers: list[CallerSection] = Field(default_factory=list)
 
 
+class BridgeUserContextSection(BaseModel):
+    """reach_layer.channels.bridge.user_context — caps on forwarded context."""
+    model_config = ConfigDict(extra="forbid")
+    max_keys: Optional[int] = Field(default=None, gt=0)
+    max_key_length: Optional[int] = Field(default=None, gt=0)
+    max_value_length: Optional[int] = Field(default=None, gt=0)
+
+
 class BridgeChannelSection(BaseModel):
     """reach_layer.channels.bridge — bridge (OpenAI chat-completions) channel
     domain config overrides. All fields optional: the framework default
@@ -177,6 +185,7 @@ class BridgeChannelSection(BaseModel):
     hangup_tool_name: Optional[str] = None
     tool_status_phrases: Optional[dict[str, str]] = None
     timeout_s: Optional[float] = Field(default=None, gt=0)
+    user_context: Optional[BridgeUserContextSection] = None
 
 
 class ChannelsSection(BaseModel):

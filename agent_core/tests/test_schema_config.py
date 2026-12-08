@@ -587,7 +587,7 @@ def test_no_bootstrap_is_default():
     pytest.param(_boot([{"type": "tool", "tool": "ghost"}]), "is not a read connector", id="unknown-connector"),
     pytest.param(_boot([{"type": "tool", "tool": "verify_me"}], identity=[{"name": "verify_me"}]),
                  "is not a read connector", id="identity-connector"),
-    pytest.param(_boot([{"type": "set", "tool": "fetch_profile"}]), "Input should be 'tool'", id="bad-type"),
+    pytest.param(_boot([{"type": "set", "tool": "fetch_profile"}]), "does not match any of the expected tags", id="bad-type"),
     pytest.param(_boot([]), "at least 1", id="no-steps"),
     pytest.param({**_boot([{"type": "tool", "tool": "fetch_profile"}]),
                   "session_bootstrap": {"timeout_ms": 0, "steps": [{"type": "tool", "tool": "fetch_profile"}]}},
@@ -1005,3 +1005,121 @@ def test_rule_tool_must_be_in_subagent_tools():
     _with_rule(cfg, {"tool": _read_tool(cfg), "args": {}})
     with pytest.raises(ValidationError, match="not in the subagent's tools"):
         MergedConfig.validate_full(cfg)
+
+
+# ---------------------------------------------------------------------------
+# user_context bootstrap step
+# ---------------------------------------------------------------------------
+
+_UC_KEYS = {
+    "city": {"aliases": ["City", "location-city"], "targets": ["city"]},
+    "trade": {"aliases": ["trade"], "targets": ["stored_trade"], "type": "enum",
+              "values": ["plumber", "welder"]},
+    "age": {"aliases": ["age"], "targets": ["age"], "type": "int", "scope": "persistent"},
+}
+
+
+def _uc(keys=None, **step):
+    return {"type": "user_context", "keys": keys if keys is not None else copy.deepcopy(_UC_KEYS), **step}
+
+
+def test_user_context_step_valid():
+    m = MergedConfig.validate_full(_boot([_uc()]))
+    step = m.session_bootstrap.steps[0]
+    assert step.keys["city"].aliases == ["city", "location_city"]
+    assert step.keys["city"].type == "string" and step.keys["city"].max_length == 200
+    assert step.keys["city"].scope == "session"
+    assert "N/A" in step.empty_values and step.protected_targets == []
+
+
+def test_user_context_can_mix_with_tool_step():
+    m = MergedConfig.validate_full(_boot([{"type": "tool", "tool": "fetch_profile"}, _uc()]))
+    assert [s.type for s in m.session_bootstrap.steps] == ["tool", "user_context"]
+
+
+def test_user_context_rejects_framework_protected_target():
+    keys = {"k": {"aliases": ["k"], "targets": ["bootstrap_done"]}}
+    with pytest.raises(ValueError, match="protected"):
+        MergedConfig.validate_full(_boot([_uc(keys)]))
+
+
+def test_user_context_rejects_consent_field_target():
+    cfg = _boot([_uc({"k": {"aliases": ["k"], "targets": ["user_terms"]}})],
+                write=[{"name": "save_profile", "invocation_rules": {"consent_session_fields": ["user_terms"]}}])
+    with pytest.raises(ValueError, match="protected"):
+        MergedConfig.validate_full(cfg)
+
+
+def test_user_context_rejects_listed_protected_target():
+    keys = {"k": {"aliases": ["k"], "targets": ["has_age"]}}
+    with pytest.raises(ValueError, match="protected"):
+        MergedConfig.validate_full(_boot([_uc(keys, protected_targets=["has_age"])]))
+
+
+def test_user_context_rejects_duplicate_alias():
+    keys = {"a": {"aliases": ["city"], "targets": ["x"]}, "b": {"aliases": ["City"], "targets": ["y"]}}
+    with pytest.raises(ValueError, match="alias"):
+        MergedConfig.validate_full(_boot([_uc(keys)]))
+
+
+def test_user_context_rejects_two_steps():
+    with pytest.raises(ValueError, match="user_context"):
+        MergedConfig.validate_full(_boot([_uc(), _uc()]))
+
+
+def test_enum_requires_values():
+    keys = {"k": {"aliases": ["k"], "targets": ["x"], "type": "enum"}}
+    with pytest.raises(ValueError, match="values"):
+        MergedConfig.validate_full(_boot([_uc(keys)]))
+
+
+def test_user_context_rejects_bool_type_and_empty_keys():
+    with pytest.raises(ValueError):
+        MergedConfig.validate_full(_boot([_uc({"k": {"aliases": ["k"], "targets": ["x"], "type": "bool"}})]))
+    with pytest.raises(ValueError):
+        MergedConfig.validate_full(_boot([_uc({})]))
+
+
+def test_tool_step_still_requires_read_connector():
+    with pytest.raises(ValueError, match="is not a read connector"):
+        MergedConfig.validate_full(_boot([{"type": "tool", "tool": "ghost"}, _uc()]))
+
+
+@pytest.mark.parametrize("target", [
+    "user_storage_mode", "turn_count", "user_state", "is_returning", "pending_user_message",
+    "pending_normalised_input", "handoff_status", "opening_phrase_emitted",
+])
+def test_user_context_rejects_framework_owned_session_keys(target):
+    keys = {"k": {"aliases": ["k"], "targets": [target]}}
+    with pytest.raises(ValueError, match="protected"):
+        MergedConfig.validate_full(_boot([_uc(keys)]))
+
+
+def test_user_context_rejects_consent_field_on_internal_connector():
+    cfg = _boot([_uc({"k": {"aliases": ["k"], "targets": ["kb_terms"]}})])
+    cfg["connectors"]["internal"] = [{"name": "knowledge_retrieval", "route": "ke",
+                                      "invocation_rules": {"consent_session_fields": ["kb_terms"]}}]
+    with pytest.raises(ValueError, match="protected"):
+        MergedConfig.validate_full(cfg)
+
+
+def test_load_time_and_runtime_protected_sets_agree():
+    """Drift guard: every connector group's consent fields are protected at load AND at runtime."""
+    from src.session_context import protected_targets
+
+    groups = {"read": "r_consent", "write": "w_consent", "identity": "i_consent", "internal": "n_consent"}
+    cfg = _boot([_uc()],
+                read=[{"name": "fetch_profile", "invocation_rules": {"consent_session_fields": ["r_consent"]}}],
+                write=[{"name": "save", "invocation_rules": {"consent_session_fields": ["w_consent"]}}],
+                identity=[{"name": "who", "invocation_rules": {"consent_session_fields": ["i_consent"]}}])
+    cfg["connectors"]["internal"] = [{"name": "knowledge_retrieval", "route": "ke",
+                                      "invocation_rules": {"consent_session_fields": ["n_consent"]}}]
+    step = cfg["session_bootstrap"]["steps"][0]
+    runtime = protected_targets(cfg, step)
+    for group, field in groups.items():
+        assert field in runtime, group
+        bad = copy.deepcopy(cfg)
+        bad["session_bootstrap"]["steps"][0]["keys"]["city"]["targets"] = [field]
+        with pytest.raises(ValueError, match="protected"):
+            MergedConfig.validate_full(bad)
+    assert "user_storage_mode" in runtime

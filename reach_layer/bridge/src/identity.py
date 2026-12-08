@@ -18,6 +18,7 @@ on the write, so a supplied "+" produces ``"++91..."``.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 # Digits only. The minimum length excludes a bare national number: an Indian
 # mobile is 10 digits, so 11 is the shortest value that can carry a country
@@ -83,3 +84,91 @@ def extract_caller_phone(body: dict) -> str:
         )
 
     return phone
+
+
+_USER_CONTEXT_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+$", re.ASCII)
+
+
+@dataclass(frozen=True)
+class UserContextLimits:
+    """Caps applied to ``metadata.user_context`` before it is forwarded.
+
+    Attributes:
+        max_keys: Most entries kept; later ones are dropped.
+        max_key_length: Longest accepted key, in characters.
+        max_value_length: Longest accepted string value, in characters.
+    """
+
+    max_keys: int = 32
+    max_key_length: int = 64
+    max_value_length: int = 512
+
+
+def extract_user_context(
+    body: dict, limits: UserContextLimits
+) -> tuple[dict[str, str | int | float | bool], list[str]]:
+    """Pull the per-call campaign data out of an OpenAI request body.
+
+    Never raises: anything unusable is dropped so a malformed context cannot
+    fail the call. Only scalar values (str, int, float, bool) are kept.
+
+    Args:
+        body: The parsed chat-completions request body.
+        limits: Caps on key count, key length and string value length.
+
+    Returns:
+        ``(kept, dropped_key_names)``. Dropped names are returned for logging
+        only; values are never returned for dropped entries.
+    """
+    metadata = body.get("metadata") if isinstance(body, dict) else None
+    raw = metadata.get("user_context") if isinstance(metadata, dict) else None
+    if not isinstance(raw, dict):
+        return {}, []
+
+    kept: dict[str, str | int | float | bool] = {}
+    dropped: list[str] = []
+    for key, value in raw.items():
+        name = str(key)
+        valid_key = (
+            isinstance(key, str)
+            and len(key) <= limits.max_key_length
+            and bool(_USER_CONTEXT_KEY_RE.match(key))
+        )
+        valid_value = isinstance(value, (str, int, float, bool)) and not (
+            isinstance(value, str) and len(value) > limits.max_value_length
+        )
+        if not valid_key or not valid_value or len(kept) >= limits.max_keys:
+            dropped.append(name)
+            continue
+        kept[key] = value
+    return kept, dropped
+
+
+_MAX_LOGGED_DROPPED = 32
+_MAX_LOGGED_KEY_LENGTH = 64
+
+
+def dropped_keys_log_fields(dropped: list[str]) -> dict[str, list[str] | int]:
+    """Bound dropped ``user_context`` key names for logging.
+
+    Key names come from the client, so they are untrusted: at most 32 names
+    are logged, each cut to 64 characters, and a name that does not match the
+    plain key pattern is counted only — its text is never logged.
+
+    Args:
+        dropped: Dropped key names from ``extract_user_context``.
+
+    Returns:
+        ``dropped`` (bounded, sorted names), ``dropped_count`` (all dropped
+        entries) and ``dropped_invalid_key_count`` (names counted only).
+    """
+    names: list[str] = []
+    invalid = 0
+    for name in dropped:
+        if not _USER_CONTEXT_KEY_RE.match(name):
+            invalid += 1
+            continue
+        if len(names) < _MAX_LOGGED_DROPPED:
+            names.append(name[:_MAX_LOGGED_KEY_LENGTH])
+    return {"dropped": sorted(names), "dropped_count": len(dropped),
+            "dropped_invalid_key_count": invalid}
