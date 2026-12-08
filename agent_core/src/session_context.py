@@ -16,6 +16,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from src.schema.config import FRAMEWORK_PROTECTED_TARGETS
+
 OUTCOMES: tuple[str, ...] = (
     "applied",
     "overridden",
@@ -90,6 +92,29 @@ class UserContextStep:
             empty_values=frozenset(_norm_empty(v) for v in step.get("empty_values", [])),
             protected=frozenset(protected) | frozenset(step.get("protected_targets", [])),
         )
+
+
+def protected_targets(config: dict | None, step: dict) -> frozenset[str]:
+    """Compute the protected target set for a ``user_context`` step.
+
+    Mirrors the load-time check in ``MergedConfig._check_user_context_step``:
+    framework fields, every connector's ``invocation_rules.consent_session_fields``
+    (read, write and identity connectors), and the step's ``protected_targets``.
+
+    Args:
+        config: Merged agent_core config dict.
+        step: The ``user_context`` step dict.
+
+    Returns:
+        Target names a ``user_context`` key may never write.
+    """
+    protected = set(FRAMEWORK_PROTECTED_TARGETS) | set(step.get("protected_targets") or [])
+    connectors = (config or {}).get("connectors") or {}
+    for group in ("read", "write", "identity"):
+        for conn in connectors.get(group) or []:
+            rules = (conn or {}).get("invocation_rules") or {}
+            protected.update(rules.get("consent_session_fields") or [])
+    return frozenset(protected)
 
 
 def _norm_empty(value: str) -> str:
