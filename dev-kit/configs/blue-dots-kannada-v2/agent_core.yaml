@@ -332,7 +332,11 @@ conversation:
       that sentence.
       Never promise a call back, a time or a selection.
 
-      A caller who is busy and says they will talk later is a goodbye.
+      A caller who is busy and says they will talk later, or asks to be
+      called tomorrow, is a goodbye: "ಸರಿ, ಪರವಾಗಿಲ್ಲ. ಸಮಯ ಕೊಟ್ಟಿದ್ದಕ್ಕೆ
+      ಧನ್ಯವಾದ." It is NOT a do-not-call request.
+      A call-screening assistant, voicemail or recorded message is a goodbye
+      too (see "Not a person on the line").
       A caller who asks not to be called again is a goodbye too: comply
       at once, no persuasion, no last pitch: "ಖಂಡಿತ. ಇನ್ನು ನಮ್ಮ ಕಡೆಯಿಂದ
       ಕಾಲ್ ಬರಲ್ಲ."
@@ -891,6 +895,9 @@ preprocessing:
       - { pending: select_job, caller: "ಎಲೆಕ್ಟ್ರಿಷಿಯನ್ ಅಲ್ಲ, ವೆಲ್ಡರ್", out: { acts: [correct], relation: answers_other, slots: { trade: Welder } } }
       - { pending: select_job, caller: "ಫ್ಲಿಪ್‌ಕಾರ್ಟ್‌ದು", out: { acts: [select], relation: answers_pending, reference: { option: 1, spoken: "ಫ್ಲಿಪ್‌ಕಾರ್ಟ್‌ದು" } } }
       - { pending: select_job, caller: "ಎರಡನೇದರ ಬಗ್ಗೆ ಹೇಳಿ", out: { acts: [select], relation: answers_pending, reference: { option: 2, spoken: "ಎರಡನೇದರ" } } }
+      # One job was read out (here the third row offered); a bare yes selects it.
+      - { pending: single_job_offer, caller: "ಹೌದು, ಹೇಳಿ", out: { acts: [select], relation: answers_pending, reference: { option: 3, spoken: "ಹೌದು" } } }
+      - { pending: single_job_offer, caller: "ಸರಿ", out: { acts: [select], relation: answers_pending, reference: { option: 1, spoken: "ಸರಿ" } } }
       - { pending: submit_confirm, caller: "ಇಲ್ಲ, ಮೂರನೇದು ಹೇಳಿ", out: { acts: [deny, select], relation: answers_pending, reference: { option: 3, spoken: "ಮೂರನೇದು" } } }
       - { pending: age, caller: "ಸ್ಯಾಲರಿ ಎಷ್ಟು ಸಿಗುತ್ತೆ?", out: { acts: [ask], relation: new_topic, topic: salary } }
       # Declining jobs is not a goodbye; `close` would end the call.
@@ -899,6 +906,9 @@ preprocessing:
       - { pending: location, caller: "ನಾನು ಕೆಲಸ ಮಾಡ್ತಾ ಇದ್ದೀನಿ, ಬೇರೆ ಕೆಲಸ ಬೇಡ", out: { acts: [deny], relation: new_topic, topic: services } }
       - { pending: select_job, caller: "ಇವು ಯಾವುದೂ ಬೇಡ, ನನಗೆ ಜಾಬ್ ಬೇಡ", out: { acts: [deny], relation: new_topic, topic: services } }
       - { pending: select_job, caller: "ಈಗ ಬ್ಯುಸಿ ಇದ್ದೀನಿ, ಆಮೇಲೆ ಮಾತಾಡ್ತೀನಿ", out: { acts: [close], relation: new_topic } }
+      - { pending: trade, caller: "ನಾಳೆ ಕಾಲ್ ಮಾಡಿ", out: { acts: [close], relation: new_topic } }
+      # Not a person: a phone's call-screening assistant or a recorded message.
+      - { pending: trade, caller: "The person you are calling is using a call assistant. Please say your name and why you are calling.", out: { acts: [close], relation: new_topic } }
       # A goodbye is a goodbye wherever it lands. Without these, a caller
       # leaving part-way through was read as `acknowledge` against whatever
       # question was pending — the close never reached the termination gate,
@@ -959,7 +969,12 @@ preprocessing:
     act_intents:
       - { acts: [affirm], pending: wants_services, relation: answers_pending, intent: services_request }
       - { acts: [deny], pending: wants_services, relation: answers_pending, intent: services_declined }
-      - { acts: [deny], pending: use_saved_details, relation: answers_pending, intent: update_profile_request }
+      # A bare "no" to "still looking for <trade> in your saved town?" means the
+      # offer does not fit, not "change my details": it used to derive
+      # update_profile_request, which sent callers without consent on file into
+      # the full consent speech (campaign 1: 4240bcf5, b6467333, b132f650).
+      # Asking to change details is still update_profile_request (row below).
+      - { acts: [deny], pending: use_saved_details, relation: answers_pending, intent: saved_details_declined }
       - { acts: [request_change], topic: profile, intent: update_profile_request }
       - { acts: [affirm], pending: confirm_update, relation: answers_pending, intent: profile_update_confirmed }
       - { acts: [deny], pending: confirm_update, relation: answers_pending, intent: profile_update_declined }
@@ -968,6 +983,9 @@ preprocessing:
       - { acts: [deny], relation: new_topic, topic: services, intent: jobs_declined }
       - { acts: [deny], pending: consent, relation: answers_pending, intent: decline }
       - { acts: [select], pending: select_job, intent: job_pick }
+      - { acts: [select], pending: single_job_offer, intent: job_pick }
+      # "ಇಲ್ಲ" to the one job: show the next ones, never the same one again.
+      - { acts: [deny], pending: single_job_offer, relation: answers_pending, intent: explore_more }
       - { acts: [select], pending: submit_confirm, intent: job_pick }
       - { acts: [select], pending: select_service, intent: service_pick }
       - { acts: [select], pending: enquiry_confirm, intent: service_pick }
@@ -1196,7 +1214,11 @@ agent_workflow:
       never offer an unrelated row as though it answered them.
     - A field a row does not carry is silently omitted. Omit means say nothing:
       never announce a missing salary, qualification or count. No pay is normal
-      and not a reason to skip a job.
+      and not a reason to skip a job. A pay field of zero is the same as no
+      pay: omit it. Never call a job ಫ್ರೀ, ಉಚಿತ, "free", "ಸಂಬಳ ಇಲ್ಲ" or "no
+      remuneration" — a job was described as "free, no remuneration" on a
+      live call (campaign 1). Once you have said a job's pay, say the same
+      figures every time it comes up; never a different range.
     - Location precedence: what the caller says or confirms in this call beats
       the stored location. Never let a stored value override them and never
       contradict them with it.
@@ -1473,8 +1495,19 @@ agent_workflow:
     **Repeated indecision.** Do not pressure; gently probe for a blocker: "ಆಪ್ಷನ್‌ಗಳು
     ಸರಿ ಅನ್ಸುತ್ತೆ, ಆದ್ರೂ ತೀರ್ಮಾನ ನಿಂತಿದೆ — ಯಾವುದಾದ್ರೂ ಬೇರೆ ಕಾರಣ ಇದ್ಯಾ?"
 
-    **Busy / call me later.** Never promise a call back and do not ask for a
-    time (nothing on this call can record it). Thank them and let them go.
+    **Busy / call me later** ("ನಾಳೆ ಕಾಲ್ ಮಾಡಿ", "ಆಮೇಲೆ ಮಾಡಿ", "ಈಗ ಬ್ಯುಸಿ").
+    Never promise a call back and do not ask for a time (nothing on this call
+    can record it). Thank them and let them go:
+      "ಸರಿ, ಪರವಾಗಿಲ್ಲ. ಸಮಯ ಕೊಟ್ಟಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ."
+    This is NOT a do-not-call request: never say "ಇನ್ನು ನಮ್ಮ ಕಡೆಯಿಂದ ಕಾಲ್
+    ಬರಲ್ಲ" to them. A caller who asked to be called tomorrow was told exactly
+    that (campaign 1, 2 Dec).
+
+    **Not a person on the line.** A phone's call-screening assistant ("the
+    person you are calling is using a call assistant", "please say your name
+    and why you are calling"), a voicemail or an on-hold / network message is
+    not the caller. Never pitch to it, never ask it questions. Say once and
+    end: "ನಮಸ್ಕಾರ, ಬ್ಲೂ ಡಾಟ್ಸ್‌ನಿಂದ ಕೆಲಸದ ಬಗ್ಗೆ ಕಾಲ್ ಮಾಡಿದ್ವಿ. ಧನ್ಯವಾದ."
 
     **Off-topic request** (technical help, exams, anything not about work,
     training or this call): "ಇದರಲ್ಲಿ ನಾನು ಸಹಾಯ ಮಾಡೋಕೆ ಆಗಲ್ಲ, ನಾನು ಕೆಲಸ ಮತ್ತು
@@ -1519,8 +1552,8 @@ agent_workflow:
       description: >
         First phase of every call. Reads the caller's answer to the platform
         greeting's "are you looking for work?". Nothing is collected here and nothing is written. Routes a
-        caller the upstream refused out to u18_blocked; everyone else goes on
-        to profile_resolve.
+        caller whose age on file is under eighteen to age_check; everyone
+        else goes on to profile_resolve.
       is_start: true
       is_terminal: false
       # Blocking path only; the streaming path suppresses it (GH-239).
@@ -1591,10 +1624,11 @@ agent_workflow:
 
 
       routing:
-        # Above off_track: a caller the upstream refused must be told, not left circling.
+        # Above off_track: the age on file says under eighteen, but it may be
+        # wrong. Check it with the caller before ending anything (age_check).
         - intent: "*"
           conditions: [{ field: fetch_error, operator: eq, value: "U18_NOT_ALLOWED" }]
-          next_subagent_id: u18_blocked
+          next_subagent_id: age_check
         # off_track (spec §6.6): stay here after repeated
         # off-script turns; never coincides with termination_intent.
         - intent: off_track
@@ -2132,6 +2166,94 @@ agent_workflow:
           next_subagent_id: profile_resolve
 
     # ─────────────────────────────────────────────────────────────
+    # 1b'. age_check — the age on file says under eighteen; ask the caller.
+    #
+    # Business rule (2026-12-08): what Signals holds is checked with the
+    # caller and corrected before going on. The participant read refuses a
+    # stored age of eighteen or under with U18_NOT_ALLOWED, so the call does
+    # not end on the read alone: the caller is asked their age here.
+    #   - eighteen or under → u18_blocked (Signals' isMinor is age <= 18).
+    #   - nineteen or over  → profile_resolve, as a new caller (the refused
+    #     read returned no profile). The spoken age stays in session; the
+    #     save_profile write sends it, and POST /admin/participant checks the
+    #     age in the body before the one on file, so the write corrects it.
+    #     A minor age in that body is refused again with nothing written.
+    # Nothing is written from this phase: no consent has been taken yet.
+    # ─────────────────────────────────────────────────────────────
+    - id: age_check
+      name: Age Check
+      description: >
+        Reached only when the participant fetch refused the caller because
+        the age on file is under eighteen. That age may be wrong, so the
+        caller is asked theirs. Eighteen or under ends the call in
+        u18_blocked; anyone older goes on to profile_resolve.
+      is_start: false
+      is_terminal: false
+      opening_phrase: "ಮುಂದೆ ಹೋಗೋ ಮೊದ್ಲು ಒಂದು ವಿವರ ಬೇಕು."
+      # Spoken verbatim on every entry, even when the caller named a trade in
+      # the same breath: the age is asked before anything else happens.
+      # fetch_error is always set here (the only rule into this phase needs
+      # it), which satisfies fixed_opening's one-required-field rule.
+      fixed_opening: "ನಿಮ್ಮ ವಯಸ್ಸು ಎಷ್ಟು?"
+      fixed_opening_requires: [fetch_error]
+      fixed_opening_when_told: true
+      fixed_opening_on_entry: true
+      tools: []
+      pending:
+        - id: age
+          expects: "ವಯಸ್ಸು, ವರ್ಷಗಳಲ್ಲಿ"
+          when:
+            - { field: age, operator: in, value: [null, "", 0, "0"] }
+      system_prompt: |
+        You are checking the caller's age before anything else. Ask ONE
+        question, in Kannada, and wait:
+
+          "ಮುಂದೆ ಹೋಗೋ ಮೊದ್ಲು ಒಂದು ವಿವರ ಬೇಕು — ನಿಮ್ಮ ವಯಸ್ಸು ಎಷ್ಟು?"
+
+        The question MUST contain "ವಯಸ್ಸು". Ask for nothing else — not the
+        trade, not the city, not their name, not consent.
+
+        Never say why you are asking, never say an age is on file, never say
+        anything was looked up, and never hint at a threshold or a right
+        answer. Do not say "eighteen" here. Never assume or invent an age
+        they did not say; numbers are spoken in Kannada words.
+
+        **Unclear, or an answer to something else** → ask once more, in
+        different words:
+
+          "ನಿಮಗೆ ಎಷ್ಟು ವರ್ಷ ಆಯ್ತು ಅಂತ ಹೇಳ್ತೀರಾ?"
+
+        **They will not say** → say once that the age is needed to go on and
+        ask again:
+
+          "ಮುಂದೆ ಹೋಗೋಕೆ ನಿಮ್ಮ ವಯಸ್ಸು ಬೇಕು. ನಿಮಗೆ ಎಷ್ಟು ವರ್ಷ?"
+
+        Once they give an age, routing decides what happens next. Never tell
+        them whether the age is enough, and never call a tool in this phase.
+      routing:
+        # Above off_track: a minor must be told, not left circling.
+        - intent: "*"
+          conditions:
+            - { field: age, operator: gt, value: 0 }
+            - { field: age, operator: lt, value: 19 }
+          next_subagent_id: u18_blocked
+        - intent: off_track
+          next_subagent_id: age_check
+        - intent: termination_intent
+          next_subagent_id: ended
+        - intent: termination_blocked
+          conditions: [{ field: subagent_entry_count.confirm_close, operator: gt, value: 0 }]
+          next_subagent_id: ended
+        - intent: termination_blocked
+          next_subagent_id: confirm_close
+          session_writes: { close_return_to: age_check }
+        - intent: "*"
+          conditions: [{ field: age, operator: gt, value: 18 }]
+          next_subagent_id: profile_resolve
+        - intent: "*"
+          next_subagent_id: age_check
+
+    # ─────────────────────────────────────────────────────────────
     # 1c. u18_blocked — terminal. A minor cannot be onboarded by voice.
     #
     # Mirrors the upstream's own rule rather than duplicating policy:
@@ -2143,8 +2265,8 @@ agent_workflow:
       name: Under 18 — Portal Only
       description: >
         Terminal. Reached when the caller is too young to apply by voice —
-        either the participant fetch refused them or they said so in the
-        consent phase. Says, once, that no account can be made for anyone
+        they gave an age of eighteen or under, in age_check (after the
+        participant fetch refused them) or in the consent phase. Says, once, that no account can be made for anyone
         under eighteen, thanks them, and closes.
       is_start: false
       is_terminal: true
@@ -2154,13 +2276,13 @@ agent_workflow:
       special_handler: null
       tools: []
       system_prompt: |
-        The caller is under eighteen — either the participant fetch refused
-        them with `U18_NOT_ALLOWED` or they gave an age under eighteen. Say
-        only this, once, and nothing else:
+        The caller has just told you an age of eighteen or under. Say only
+        this, once, and nothing else:
 
           "ಕ್ಷಮಿಸಿ, ಹದಿನೆಂಟು ವರ್ಷಕ್ಕಿಂತ ಕಡಿಮೆ ವಯಸ್ಸಿನವರಿಗೆ ಈಗ ನಾವು ಅಕೌಂಟ್ ಮಾಡೋಕೆ ಆಗಲ್ಲ. ಸಮಯ ಕೊಟ್ಟಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ."
 
-        This holds whatever the caller now says about their age. No job, no
+        The age was already checked with the caller, so this holds even if
+        they now give a different one. No job, no
         account, no consent question, no further detail, no tool call, and
         no workaround or offer to continue anyway.
 
@@ -2217,9 +2339,10 @@ agent_workflow:
       # The gate reads this list, not the template's placeholders, so the two
       # are allowed to differ on purpose.
       fixed_opening_requires: [stored_trade, stored_location]
-      fixed_opening_prefix: "{stored_name} ಜೀ, "
-      fixed_opening_prefix_requires: [stored_name]
-      fixed_opening_prefix_unless: ["Unknown", "caller", "Caller", "N/A", "NA", "[ಬಳಕೆದಾರರ ಹೆಸರು]"]
+      # No name prefix (campaign 1, 2 Dec). stored_name was spoken raw: the
+      # placeholder "user" ("user ಜೀ") and Latin-script names the voice read
+      # badly. VoicERA's greeting now opens with the CSV contact_name, so the
+      # caller has already been greeted by name before this line.
       opening_phrase: >
         ನೀವು ಯಾವ ಥರದ ಕೆಲಸ ನೋಡ್ತಾ ಇದ್ದೀರಾ — ಅಥವಾ ಯಾವುದಾದ್ರೂ ಸರಿನಾ?
 
@@ -2289,6 +2412,13 @@ agent_workflow:
         Reading their answer:
           • Agreement in any wording ("ಹೌದು", "ಸರಿ", "ಸರಿ ಇದೆ", "ಆಗಬಹುದು") →
             done. Say nothing further; routing moves on with the stored values.
+          • A bare "ಇಲ್ಲ" / "ಬೇಡ" with nothing else → the saved work does not
+            fit. Never mention their details, changing them, an account or
+            consent. Ask Path B question 1 and nothing else:
+              "ಸರಿ. ಈಗ ನೀವು ಯಾವ ಥರದ ಕೆಲಸ ನೋಡ್ತಾ ಇದ್ದೀರಾ?"
+            If they then say they are not looking for work at all, offer the
+            other help (the "ಜಾಬ್ ಅಲ್ಲದೆ" line in Path B); if they want to
+            go, let them go.
           • They want different work → they have instructed you; never ask
             permission ("ಇದನ್ನ ... ಮಾಡ್ಲಾ?"). Say exactly, and nothing added:
               "ಸರಿ, <new trade> ಜಾಬ್‌ಗಳನ್ನ ನೋಡ್ತೀನಿ."
@@ -2395,6 +2525,10 @@ agent_workflow:
           session_writes: { consent_return_to: profile_update,
                             update_return_to: job_match, update_stage: "" }
         - intent: jobs_declined
+          next_subagent_id: profile_resolve
+        # Must out-rank the "*" profile-holder rule below, which would
+        # otherwise search the stored values the caller just said no to.
+        - intent: saved_details_declined
           next_subagent_id: profile_resolve
         - intent: services_request
           next_subagent_id: service_match
@@ -2700,6 +2834,16 @@ agent_workflow:
         - id: jobs_or_services
           when: [{ field: current_question, operator: contains, value: ["ಸಹಾಯ ಬೇಕಾ", "ಟ್ರೈನಿಂಗ್ ಥರದ"] }]
           expects: "ಬೇರೆ ಊರು, ಬೇರೆ ಟ್ರೇಡ್, ಅಥವಾ ಟ್ರೈನಿಂಗ್ ಥರದ ಸಹಾಯ"
+        # One job read out, ending "ಇದರ ಬಗ್ಗೆ ಮಾತಾಡೋಣವಾ?". Under select_job a
+        # bare "ಹೌದು" carried no option, derived nothing, fell to the "*"
+        # catch-all and the same job was read again (campaign 1: b79ca3af,
+        # ff5114d2, 2f1fb59d; up to 3 times). Here a yes IS the pick of the
+        # job just named. Must sit above select_job, which has no `when`.
+        - id: single_job_offer
+          when: [{ field: current_question, operator: contains, value: ["ಇದರ ಬಗ್ಗೆ ಮಾತಾಡೋಣವಾ", "ಇದರ ಬಗ್ಗೆ ಮಾತಾಡೋಣ"] }]
+          expects: "ಈಗ ಹೇಳಿದ ಒಂದೇ ಜಾಬ್ ಬಗ್ಗೆ ಮಾತಾಡೋಕೆ ಹೌದು/ಇಲ್ಲ. ಹೌದು = ಆ ಜಾಬ್ ಆಯ್ಕೆ: select, with the option number of the job named in the last reply"
+          options_from: { tool: fetch_jobs, fields: [role, company], id_field: item_id }
+          resolves_to: selected_job_item_id
         - id: select_job
           expects: "ಹೇಳಿದ ಜಾಬ್‌ಗಳಲ್ಲಿ ಒಂದು, ಅಥವಾ ಬೇರೆ ಹುಡುಕಾಟ"
           options_from: { tool: fetch_jobs, fields: [role, company], id_field: item_id }
@@ -4033,6 +4177,7 @@ agent_workflow:
           next_subagent_id: ended
         # Yes-but-also-asking (close_declined): back to the phase like any other non-confirming answer.
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: profile_resolve }], next_subagent_id: profile_resolve }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: job_match }], next_subagent_id: job_match }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: job_details }], next_subagent_id: job_details }
@@ -4042,6 +4187,7 @@ agent_workflow:
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: clarification }], next_subagent_id: clarification }
         # Any other answer ("ಇಲ್ಲ", a question, a detail): back to where the caller was.
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: profile_resolve }], next_subagent_id: profile_resolve }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: job_match }], next_subagent_id: job_match }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: job_details }], next_subagent_id: job_details }
@@ -4098,6 +4244,7 @@ agent_workflow:
           next_subagent_id: ended
         # Yes-but-also-asking (close_declined): back to the phase like any other non-confirming answer.
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: profile_resolve }], next_subagent_id: profile_resolve }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: job_match }], next_subagent_id: job_match }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: job_details }], next_subagent_id: job_details }
@@ -4107,6 +4254,7 @@ agent_workflow:
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: clarification }], next_subagent_id: clarification }
         # Any other answer ("ಇಲ್ಲ", a question, a detail): back to where the caller was.
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: profile_resolve }], next_subagent_id: profile_resolve }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: job_match }], next_subagent_id: job_match }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: job_details }], next_subagent_id: job_details }
