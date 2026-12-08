@@ -7,7 +7,7 @@ Pure mapper for the ``user_context`` session-bootstrap step: turns the per-call
 Block: Agent Core, session bootstrap. This module does no I/O and no logging;
 the caller (``session_bootstrap``) applies the writes and logs key names and
 reasons. Values never appear in ``dropped`` or anywhere else but ``writes``.
-Never raises.
+Never raises; unexpected failures are reported via ``UserContextOutcome.error``.
 """
 
 from __future__ import annotations
@@ -105,6 +105,8 @@ class UserContextOutcome:
     applied: list[str] = field(default_factory=list)
     overridden: list[str] = field(default_factory=list)
     dropped: dict[str, str] = field(default_factory=dict)
+    error: str | None = None
+    """Exception class name if mapping failed unexpectedly (writes are then empty); never a value."""
 
 
 class _Reject(Exception):
@@ -185,11 +187,12 @@ def _validate(step: UserContextStep, rule: _KeyRule, value: Any) -> Any:
 
 
 def _has_value(session: Any, target: str) -> bool:
-    """Whether ``session[target]`` holds a non-empty value."""
-    try:
-        current = session.get(target)
-    except Exception:
-        return False
+    """Whether ``session[target]`` holds a non-empty value.
+
+    Errors from ``session.get`` propagate to ``apply_user_context``, which
+    reports them through ``UserContextOutcome.error``.
+    """
+    current = session.get(target)
     if current is None:
         return False
     return not (isinstance(current, str) and not current.strip())
@@ -234,6 +237,8 @@ def apply_user_context(step: UserContextStep, incoming: Any, session: Any) -> Us
             current = winners.get(rule.canonical)
             if current is None:
                 winners[rule.canonical] = (pos, key, value)
+            elif pos == current[0]:
+                continue  # same normalised key sent twice: keep the first, no collision entry
             elif pos < current[0]:
                 dropped[current[1]] = "duplicate"
                 winners[rule.canonical] = (pos, key, value)
@@ -251,5 +256,5 @@ def apply_user_context(step: UserContextStep, incoming: Any, session: Any) -> Us
             outcome.applied.append(rule.canonical)
             outcome.writes.extend((rule.scope, t, value) for t in rule.targets)
         return outcome
-    except Exception:
-        return UserContextOutcome()
+    except Exception as exc:
+        return UserContextOutcome(error=type(exc).__name__)

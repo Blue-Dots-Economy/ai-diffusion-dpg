@@ -124,3 +124,20 @@ def test_does_not_mutate_session_and_outcomes_fixed():
 def test_unsupported_value_types_and_bad_keys_never_raise():
     o = apply_user_context(_step(), {"contact_name": {"a": 1}, 5: "x"}, {})
     assert o.writes == [] and o.dropped["contact_name"] == "coerce_failed"
+
+
+def test_unexpected_failure_reports_error_class_only():
+    class Boom(dict):
+        def get(self, *a):
+            raise RuntimeError("secret-value-123")
+
+    o = apply_user_context(_step(), {"contact_name": "Asha"}, Boom())
+    assert o.writes == [] and o.error == "RuntimeError"
+    assert "secret" not in repr(o)
+    assert apply_user_context(_step(), {"contact_name": "Asha"}, {}).error is None
+
+
+def test_same_normalised_key_twice_is_not_dropped_as_duplicate():
+    o = apply_user_context(_step(), {"Contact-Name": "A", "contact_name": "B"}, {})
+    assert o.writes == [("session", "campaign_name", "A")]
+    assert o.applied == ["name"] and o.dropped == {}
