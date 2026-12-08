@@ -5,7 +5,7 @@ Each class corresponds to a top-level section the LLM writes via update_config.
 Phase prompts inject the relevant subset (see phase→section mapping in design doc).
 """
 from __future__ import annotations
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
 
 from dev_kit.schemas.enums import (
@@ -681,13 +681,59 @@ class ToolResultsSection(BaseModel):
     max_user_ttl_seconds: int = Field(default=86400, gt=0)
 
 
-class SessionBootstrapStepModel(BaseModel):
-    """One deterministic first-turn step (mirrors runtime ``SessionBootstrapStep``)."""
+class ToolBootstrapStepModel(BaseModel):
+    """One deterministic first-turn read-tool step (mirrors runtime ``ToolBootstrapStep``)."""
     model_config = ConfigDict(extra="forbid")
     type: Literal["tool"]
     tool: str = Field(min_length=1)
     args: dict[str, Any] = Field(default_factory=dict)
     requires_consent: bool = False
+
+
+class UserContextKeyModel(BaseModel):
+    """Mapping for one ``metadata.user_context`` key (mirrors runtime ``UserContextKeyConfig``)."""
+    model_config = ConfigDict(extra="forbid")
+    aliases: list[str] = Field(min_length=1)
+    targets: list[str] = Field(min_length=1)
+    type: Literal["string", "int", "enum"] = "string"
+    values: list[str] = Field(default_factory=list)
+    max_length: int = Field(default=200, gt=0)
+    scope: Literal["session", "persistent"] = "session"
+
+    @field_validator("aliases")
+    @classmethod
+    def _normalise_aliases(cls, v: list[str]) -> list[str]:
+        """Normalise aliases (strip, lower-case, ``-`` to ``_``) and drop duplicates."""
+        out: list[str] = []
+        for a in v:
+            n = a.strip().lower().replace("-", "_")
+            if not n:
+                raise ValueError("alias must not be empty")
+            if n not in out:
+                out.append(n)
+        return out
+
+    @model_validator(mode="after")
+    def _enum_needs_values(self) -> "UserContextKeyModel":
+        """Require a non-empty ``values`` list for enum keys."""
+        if self.type == "enum" and not self.values:
+            raise ValueError("type='enum' requires a non-empty 'values' list")
+        return self
+
+
+class UserContextStepModel(BaseModel):
+    """Per-call user_context step (mirrors runtime ``UserContextBootstrapStep``)."""
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["user_context"]
+    keys: dict[str, UserContextKeyModel] = Field(min_length=1)
+    empty_values: list[str] = Field(
+        default_factory=lambda: ["", "-", "NA", "N/A", "Not Available", "null", "None"])
+    protected_targets: list[str] = Field(default_factory=list)
+
+
+SessionBootstrapStepModel = Annotated[
+    Union[ToolBootstrapStepModel, UserContextStepModel], Field(discriminator="type")
+]
 
 
 class SessionBootstrapSection(BaseModel):

@@ -19,7 +19,7 @@ Belongs to the Agent Core DPG block.
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, List, Literal, Optional, Union
+from typing import Annotated, Any, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -1095,8 +1095,29 @@ class MemoryToolConfig(BaseModel):
     fields: dict[str, MemoryToolField] = Field(min_length=1)
 
 
-class SessionBootstrapStep(BaseModel):
-    """One deterministic step run on the first turn of a session (session-bootstrap spec §4)."""
+FRAMEWORK_PROTECTED_TARGETS: frozenset[str] = frozenset(
+    {"user_id", "journey_id", "bootstrap_done", "current_subagent_id", "session_ended"}
+)
+"""Session fields the framework owns; a ``user_context`` key may never target them."""
+
+DEFAULT_USER_CONTEXT_EMPTY_VALUES: list[str] = ["", "-", "NA", "N/A", "Not Available", "null", "None"]
+"""Values (trimmed, case-insensitive) treated as "no data" by the ``user_context`` step."""
+
+
+def normalise_user_context_alias(alias: str) -> str:
+    """Normalise a ``user_context`` alias for matching.
+
+    Args:
+        alias: Raw alias as written in config or sent by the caller.
+
+    Returns:
+        The alias stripped, lower-cased, with ``-`` mapped to ``_``.
+    """
+    return alias.strip().lower().replace("-", "_")
+
+
+class ToolBootstrapStep(BaseModel):
+    """One deterministic read-tool step run on the first turn (session-bootstrap spec §4)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -1104,6 +1125,72 @@ class SessionBootstrapStep(BaseModel):
     tool: str = Field(min_length=1)
     args: dict[str, Any] = Field(default_factory=dict)
     requires_consent: bool = False
+
+
+class UserContextKeyConfig(BaseModel):
+    """How one canonical ``metadata.user_context`` key maps onto memory fields."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    aliases: list[str] = Field(min_length=1)
+    targets: list[str] = Field(min_length=1)
+    type: Literal["string", "int", "enum"] = "string"
+    values: list[str] = Field(default_factory=list)
+    max_length: int = Field(default=200, gt=0)
+    scope: Literal["session", "persistent"] = "session"
+
+    @field_validator("aliases")
+    @classmethod
+    def _normalise_aliases(cls, v: list[str]) -> list[str]:
+        """Normalise aliases and drop duplicates, keeping order.
+
+        Args:
+            v: Raw alias list.
+
+        Returns:
+            Normalised, de-duplicated aliases.
+
+        Raises:
+            ValueError: If an alias is empty after normalisation.
+        """
+        out: list[str] = []
+        for a in v:
+            n = normalise_user_context_alias(a)
+            if not n:
+                raise ValueError("alias must not be empty")
+            if n not in out:
+                out.append(n)
+        return out
+
+    @model_validator(mode="after")
+    def _enum_needs_values(self) -> "UserContextKeyConfig":
+        """Require a non-empty ``values`` list for enum keys.
+
+        Returns:
+            The validated key config.
+
+        Raises:
+            ValueError: If ``type`` is ``enum`` and ``values`` is empty.
+        """
+        if self.type == "enum" and not self.values:
+            raise ValueError("type='enum' requires a non-empty 'values' list")
+        return self
+
+
+class UserContextBootstrapStep(BaseModel):
+    """Seed session/persistent memory from per-call ``metadata.user_context`` (spec §6.3)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["user_context"]
+    keys: dict[str, UserContextKeyConfig] = Field(min_length=1)
+    empty_values: list[str] = Field(default_factory=lambda: list(DEFAULT_USER_CONTEXT_EMPTY_VALUES))
+    protected_targets: list[str] = Field(default_factory=list)
+
+
+SessionBootstrapStep = Annotated[
+    Union[ToolBootstrapStep, UserContextBootstrapStep], Field(discriminator="type")
+]
 
 
 class SessionBootstrapConfig(BaseModel):
@@ -1226,15 +1313,49 @@ class MergedConfig(BaseModel):
                         raise ValueError(f"memory_tool.fields.{fname}.grounded_in: unknown connector '{src}'")
         if self.session_bootstrap:
             read_names = {c.name for c in self.connectors.read}
+            uc_steps = 0
             for i, step in enumerate(self.session_bootstrap.steps):
-                if step.tool not in read_names:
-                    raise ValueError(f"session_bootstrap.steps[{i}]: '{step.tool}' is not a read connector")
+                if step.type == "tool":
+                    if step.tool not in read_names:
+                        raise ValueError(f"session_bootstrap.steps[{i}]: '{step.tool}' is not a read connector")
+                    continue
+                uc_steps += 1
+                if uc_steps > 1:
+                    raise ValueError("session_bootstrap: at most one user_context step is allowed")
+                self._check_user_context_step(i, step)
         if (self.identity and self.identity.human_handoff == "request"
                 and (self.handoff is None
                      or not any(s.id == "handoff" for s in self.agent_workflow.subagents))):
             raise ValueError(
                 "identity.human_handoff=request needs a handoff block and a 'handoff' subagent")
         return self
+
+    def _check_user_context_step(self, index: int, step: "UserContextBootstrapStep") -> None:
+        """Validate a ``user_context`` step: no protected targets, no alias collisions.
+
+        Args:
+            index: Position of the step in ``session_bootstrap.steps``.
+            step: The step to check.
+
+        Raises:
+            ValueError: On a protected target or an alias claimed by two keys.
+        """
+        c = self.connectors
+        protected = set(FRAMEWORK_PROTECTED_TARGETS) | set(step.protected_targets)
+        for conn in [*c.read, *c.write, *c.identity]:
+            protected.update(conn.invocation_rules.consent_session_fields)
+        seen: dict[str, str] = {}
+        for name, key in step.keys.items():
+            for t in key.targets:
+                if t in protected:
+                    raise ValueError(
+                        f"session_bootstrap.steps[{index}].keys.{name}: target '{t}' is protected")
+            for a in key.aliases:
+                if a in seen and seen[a] != name:
+                    raise ValueError(
+                        f"session_bootstrap.steps[{index}]: alias '{a}' is claimed by both "
+                        f"'{seen[a]}' and '{name}'")
+                seen[a] = name
 
     @model_validator(mode="after")
     def _check_dialogue_act_rules(self) -> "MergedConfig":
