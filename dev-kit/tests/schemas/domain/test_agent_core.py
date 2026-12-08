@@ -22,6 +22,7 @@ from dev_kit.schemas.domain.agent_core import (
     PreprocessingSection,
     RoutingCondition,
     RoutingRule,
+    SessionBootstrapSection,
     SubAgent,
     OutputContractConfig,
     TurnAssemblerConfig,
@@ -725,7 +726,7 @@ def test_session_bootstrap_and_prompt_session_fields_accepted():
 
 
 @pytest.mark.parametrize("payload, match", [
-    ({"steps": [{"type": "set", "tool": "t"}]}, "Input should be 'tool'"),
+    ({"steps": [{"type": "set", "tool": "t"}]}, "does not match any of the expected tags"),
     ({"steps": []}, "List should have at least 1 item"),
     ({"timeout_ms": 0, "steps": [{"type": "tool", "tool": "t"}]}, "greater than 0"),
     ({"steps": [{"type": "tool", "tool": ""}]}, "at least 1 character"),
@@ -921,3 +922,30 @@ def test_flat_schema_accepts_consent_session_fields():
     from dev_kit.schema import InvocationRulesConfig
     r = InvocationRulesConfig(consent_session_fields=["user_terms"])
     assert r.consent_session_fields == ["user_terms"]
+
+
+# -- session_bootstrap user_context step --------------------------------------
+
+_UC_STEP = {"type": "user_context", "keys": {
+    "city": {"aliases": ["City"], "targets": ["city"]},
+    "trade": {"aliases": ["trade"], "targets": ["stored_trade"], "type": "enum", "values": ["plumber"]}}}
+
+
+def test_session_bootstrap_accepts_user_context_step():
+    sec = SessionBootstrapSection(steps=[{"type": "tool", "tool": "fetch_profile"}, _UC_STEP])
+    assert sec.steps[1].keys["city"].aliases == ["city"]
+    assert "N/A" in sec.steps[1].empty_values
+
+
+def test_session_bootstrap_rejects_unknown_step_type():
+    with pytest.raises(ValidationError):
+        SessionBootstrapSection(steps=[{"type": "bogus"}])
+
+
+def test_session_bootstrap_rejects_bool_key_type_and_enum_without_values():
+    with pytest.raises(ValidationError):
+        SessionBootstrapSection(steps=[{"type": "user_context", "keys": {
+            "k": {"aliases": ["k"], "targets": ["x"], "type": "bool"}}}])
+    with pytest.raises(ValidationError):
+        SessionBootstrapSection(steps=[{"type": "user_context", "keys": {
+            "k": {"aliases": ["k"], "targets": ["x"], "type": "enum"}}}])

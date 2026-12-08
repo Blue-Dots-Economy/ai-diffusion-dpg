@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import logging
 import re
 import threading
@@ -117,6 +118,51 @@ def _first_present(session: dict, name: str) -> str:
         if value:
             return value
     return ""
+
+
+def _user_context_of(turn_input: Any) -> dict:
+    """The turn's ``metadata.user_context`` object, or ``{}``.
+
+    ``metadata`` arrives as a dict, a JSON string (some agent callers) or
+    None. Anything malformed, or a ``user_context`` that is not an object,
+    yields ``{}``. Never raises and never logs values: per-key validation
+    and logging belong to the bootstrap's ``user_context`` step.
+
+    Args:
+        turn_input: The inbound turn.
+
+    Returns:
+        The ``user_context`` dict, or an empty dict.
+    """
+    meta = getattr(turn_input, "metadata", None)
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta) if meta.strip() else None
+        except (ValueError, RecursionError):
+            logger.warning("orchestrator.metadata_unparseable", extra={
+                "operation": "orchestrator.user_context", "status": "skipped",
+                "reason": "invalid_json"})
+            return {}
+    if not isinstance(meta, dict):
+        return {}
+    uc = meta.get("user_context")
+    return uc if isinstance(uc, dict) else {}
+
+
+def _no_tool_gateway(tc: Any) -> Any:
+    """Bootstrap ``execute`` stand-in when no gateway is wired.
+
+    Only passed when the config has no ``tool`` steps, so it is never called;
+    raising makes a wiring mistake loud instead of silently skipping a step.
+
+    Args:
+        tc: The tool call that would have been executed.
+
+    Raises:
+        RuntimeError: Always.
+    """
+    raise RuntimeError("session bootstrap tool step run without a gateway")
+
 
 # Session key: tool → args_hash of the stored result the caller last heard
 # (NLU dialogue-acts spec §5.2).
@@ -1351,7 +1397,7 @@ class AgentCore(AgentCoreBase):
         # Session bootstrap: on the session's first turn, before anything reads
         # bundle.session (routing, consent gate, opening phrase, pre-NLU args).
         # Logged after STEP 1 so memory-read latency excludes it ([STEP 1b]).
-        self._run_session_bootstrap_sync(bundle, session_id, user_id)
+        self._run_session_bootstrap_sync(bundle, session_id, user_id, _user_context_of(turn_input))
         # Built before NLU so the frame can read stored results (spec §8);
         # reused at prompt assembly and in the tool loop.
         tool_cache = TurnToolCache(self._tool_policies, bundle.tool_results, bundle.session)
@@ -1440,6 +1486,8 @@ class AgentCore(AgentCoreBase):
                             meta = json.loads(meta)
                         except Exception:
                             meta = {}
+                    if not isinstance(meta, dict):
+                        meta = {}
                     consent_granted = meta.get("consent_granted", False)
                     user_storage_mode = "saved" if consent_granted else "anonymous"
                     self._write_memory_sync(session_id, user_id, "session", "user_storage_mode", user_storage_mode)
@@ -2379,59 +2427,71 @@ class AgentCore(AgentCoreBase):
             },
         )
 
-    def _run_session_bootstrap_sync(self, bundle, session_id: str, user_id: str) -> None:
+    def _run_session_bootstrap_sync(self, bundle, session_id: str, user_id: str,
+                                    user_context: dict | None = None) -> None:
         """Run the session bootstrap on the sync path when this session needs it.
 
         Step args are literal config values, not LLM output, so the grounding
-        guard does not apply. Never raises into the turn.
+        guard does not apply. A config with only ``user_context`` steps runs
+        without a gateway; one with tool steps is skipped when none is wired.
+        Never raises into the turn.
 
         Args:
-            bundle:     This turn's context bundle; mutated in place.
-            session_id: Session identifier.
-            user_id:    User identifier.
+            bundle:       This turn's context bundle; mutated in place.
+            session_id:   Session identifier.
+            user_id:      User identifier.
+            user_context: The turn's ``metadata.user_context``, if any.
         """
         if self._bootstrap is None or not self._bootstrap.needed(bundle):
             return
         try:
             gateway = getattr(self._manager_agent, "_gateway", None)
-            if gateway is None:
+            if gateway is None and self._bootstrap.has_tool_steps:
                 logger.debug("orchestrator.session_bootstrap_skipped", extra={
                     "operation": "orchestrator.process_turn", "status": "skipped",
                     "reason": "no_gateway"})
                 return
             self._bootstrap.run_sync(
                 bundle,
-                execute=lambda tc: gateway.execute(
-                    tc, session_id, user_id, session_values=self._tool_session_values(bundle)),
+                execute=(_no_tool_gateway if gateway is None else lambda tc: gateway.execute(
+                    tc, session_id, user_id, session_values=self._tool_session_values(bundle))),
                 check_consent=lambda tool: self._trust.check_consent(session_id, tool),
                 write_session=lambda k, v: self._write_memory_sync(session_id, user_id, "session", k, v),
                 apply_tool_results=lambda batch: self._memory.apply_tool_results(session_id, user_id, batch),
+                user_context=user_context,
+                write_persistent=lambda k, v: self._write_memory_sync(session_id, user_id, "persistent", k, v),
             )
         except Exception as e:  # never break a turn
             logger.error("orchestrator.session_bootstrap_error", extra={
                 "operation": "orchestrator.process_turn", "status": "failure",
                 "session_id": session_id, "error": type(e).__name__})
 
-    async def _run_session_bootstrap_async(self, bundle, session_id: str, user_id: str) -> None:
+    async def _run_session_bootstrap_async(self, bundle, session_id: str, user_id: str,
+                                           user_context: dict | None = None) -> None:
         """Run the session bootstrap on the stream path when this session needs it.
 
         Step args are literal config values, not LLM output, so the grounding
-        guard does not apply. Never raises into the turn.
+        guard does not apply. A config with only ``user_context`` steps runs
+        without a gateway; one with tool steps is skipped when none is wired.
+        Never raises into the turn.
 
         Args:
-            bundle:     This turn's context bundle; mutated in place.
-            session_id: Session identifier.
-            user_id:    User identifier.
+            bundle:       This turn's context bundle; mutated in place.
+            session_id:   Session identifier.
+            user_id:      User identifier.
+            user_context: The turn's ``metadata.user_context``, if any.
         """
         if self._bootstrap is None or not self._bootstrap.needed(bundle):
             return
-        if not self._async_gateway:
+        if not self._async_gateway and self._bootstrap.has_tool_steps:
             logger.debug("orchestrator.session_bootstrap_skipped", extra={
                 "operation": "orchestrator.stream_turn", "status": "skipped",
                 "reason": "no_gateway"})
             return
         try:
             async def _exec(tc):
+                if not self._async_gateway:
+                    return _no_tool_gateway(tc)
                 return await self._async_gateway.execute(
                     tc, session_id, user_id, session_values=self._tool_session_values(bundle))
 
@@ -2444,9 +2504,12 @@ class AgentCore(AgentCoreBase):
             async def _apply(batch):
                 await self._async_memory.apply_tool_results(session_id, user_id, batch)
 
+            async def _persist(k, v):
+                await self._write_memory_async(session_id, user_id, "persistent", k, v)
+
             await self._bootstrap.run_async(
                 bundle, execute=_exec, check_consent=_consent, write_session=_write,
-                apply_tool_results=_apply)
+                apply_tool_results=_apply, user_context=user_context, write_persistent=_persist)
         except Exception as e:  # never break a turn
             logger.error("orchestrator.session_bootstrap_error", extra={
                 "operation": "orchestrator.stream_turn", "status": "failure",
@@ -4727,7 +4790,7 @@ class AgentCore(AgentCoreBase):
             # Session bootstrap: first turn only, before routing and carry-over.
             # Runs after the STEP 1 log/signal so memory-read latency excludes
             # it; the bootstrap reports its own latency ([STEP 1b]).
-            await self._run_session_bootstrap_async(bundle, session_id, user_id)
+            await self._run_session_bootstrap_async(bundle, session_id, user_id, _user_context_of(turn_input))
             # Built before NLU so the frame can read stored results (spec §8);
             # reused at prompt assembly and in the tool loop.
             tool_cache = TurnToolCache(self._tool_policies, bundle.tool_results, bundle.session)
