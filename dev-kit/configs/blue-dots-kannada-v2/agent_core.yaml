@@ -1552,8 +1552,8 @@ agent_workflow:
       description: >
         First phase of every call. Reads the caller's answer to the platform
         greeting's "are you looking for work?". Nothing is collected here and nothing is written. Routes a
-        caller the upstream refused out to u18_blocked; everyone else goes on
-        to profile_resolve.
+        caller whose age on file is under eighteen to age_check; everyone
+        else goes on to profile_resolve.
       is_start: true
       is_terminal: false
       # Blocking path only; the streaming path suppresses it (GH-239).
@@ -1624,10 +1624,11 @@ agent_workflow:
 
 
       routing:
-        # Above off_track: a caller the upstream refused must be told, not left circling.
+        # Above off_track: the age on file says under eighteen, but it may be
+        # wrong. Check it with the caller before ending anything (age_check).
         - intent: "*"
           conditions: [{ field: fetch_error, operator: eq, value: "U18_NOT_ALLOWED" }]
-          next_subagent_id: u18_blocked
+          next_subagent_id: age_check
         # off_track (spec §6.6): stay here after repeated
         # off-script turns; never coincides with termination_intent.
         - intent: off_track
@@ -2165,6 +2166,94 @@ agent_workflow:
           next_subagent_id: profile_resolve
 
     # ─────────────────────────────────────────────────────────────
+    # 1b'. age_check — the age on file says under eighteen; ask the caller.
+    #
+    # Business rule (2026-12-08): what Signals holds is checked with the
+    # caller and corrected before going on. The participant read refuses a
+    # stored age of eighteen or under with U18_NOT_ALLOWED, so the call does
+    # not end on the read alone: the caller is asked their age here.
+    #   - eighteen or under → u18_blocked (Signals' isMinor is age <= 18).
+    #   - nineteen or over  → profile_resolve, as a new caller (the refused
+    #     read returned no profile). The spoken age stays in session; the
+    #     save_profile write sends it, and POST /admin/participant checks the
+    #     age in the body before the one on file, so the write corrects it.
+    #     A minor age in that body is refused again with nothing written.
+    # Nothing is written from this phase: no consent has been taken yet.
+    # ─────────────────────────────────────────────────────────────
+    - id: age_check
+      name: Age Check
+      description: >
+        Reached only when the participant fetch refused the caller because
+        the age on file is under eighteen. That age may be wrong, so the
+        caller is asked theirs. Eighteen or under ends the call in
+        u18_blocked; anyone older goes on to profile_resolve.
+      is_start: false
+      is_terminal: false
+      opening_phrase: "ಮುಂದೆ ಹೋಗೋ ಮೊದ್ಲು ಒಂದು ವಿವರ ಬೇಕು."
+      # Spoken verbatim on every entry, even when the caller named a trade in
+      # the same breath: the age is asked before anything else happens.
+      # fetch_error is always set here (the only rule into this phase needs
+      # it), which satisfies fixed_opening's one-required-field rule.
+      fixed_opening: "ನಿಮ್ಮ ವಯಸ್ಸು ಎಷ್ಟು?"
+      fixed_opening_requires: [fetch_error]
+      fixed_opening_when_told: true
+      fixed_opening_on_entry: true
+      tools: []
+      pending:
+        - id: age
+          expects: "ವಯಸ್ಸು, ವರ್ಷಗಳಲ್ಲಿ"
+          when:
+            - { field: age, operator: in, value: [null, "", 0, "0"] }
+      system_prompt: |
+        You are checking the caller's age before anything else. Ask ONE
+        question, in Kannada, and wait:
+
+          "ಮುಂದೆ ಹೋಗೋ ಮೊದ್ಲು ಒಂದು ವಿವರ ಬೇಕು — ನಿಮ್ಮ ವಯಸ್ಸು ಎಷ್ಟು?"
+
+        The question MUST contain "ವಯಸ್ಸು". Ask for nothing else — not the
+        trade, not the city, not their name, not consent.
+
+        Never say why you are asking, never say an age is on file, never say
+        anything was looked up, and never hint at a threshold or a right
+        answer. Do not say "eighteen" here. Never assume or invent an age
+        they did not say; numbers are spoken in Kannada words.
+
+        **Unclear, or an answer to something else** → ask once more, in
+        different words:
+
+          "ನಿಮಗೆ ಎಷ್ಟು ವರ್ಷ ಆಯ್ತು ಅಂತ ಹೇಳ್ತೀರಾ?"
+
+        **They will not say** → say once that the age is needed to go on and
+        ask again:
+
+          "ಮುಂದೆ ಹೋಗೋಕೆ ನಿಮ್ಮ ವಯಸ್ಸು ಬೇಕು. ನಿಮಗೆ ಎಷ್ಟು ವರ್ಷ?"
+
+        Once they give an age, routing decides what happens next. Never tell
+        them whether the age is enough, and never call a tool in this phase.
+      routing:
+        # Above off_track: a minor must be told, not left circling.
+        - intent: "*"
+          conditions:
+            - { field: age, operator: gt, value: 0 }
+            - { field: age, operator: lt, value: 19 }
+          next_subagent_id: u18_blocked
+        - intent: off_track
+          next_subagent_id: age_check
+        - intent: termination_intent
+          next_subagent_id: ended
+        - intent: termination_blocked
+          conditions: [{ field: subagent_entry_count.confirm_close, operator: gt, value: 0 }]
+          next_subagent_id: ended
+        - intent: termination_blocked
+          next_subagent_id: confirm_close
+          session_writes: { close_return_to: age_check }
+        - intent: "*"
+          conditions: [{ field: age, operator: gt, value: 18 }]
+          next_subagent_id: profile_resolve
+        - intent: "*"
+          next_subagent_id: age_check
+
+    # ─────────────────────────────────────────────────────────────
     # 1c. u18_blocked — terminal. A minor cannot be onboarded by voice.
     #
     # Mirrors the upstream's own rule rather than duplicating policy:
@@ -2176,8 +2265,8 @@ agent_workflow:
       name: Under 18 — Portal Only
       description: >
         Terminal. Reached when the caller is too young to apply by voice —
-        either the participant fetch refused them or they said so in the
-        consent phase. Says, once, that no account can be made for anyone
+        they gave an age of eighteen or under, in age_check (after the
+        participant fetch refused them) or in the consent phase. Says, once, that no account can be made for anyone
         under eighteen, thanks them, and closes.
       is_start: false
       is_terminal: true
@@ -2187,13 +2276,13 @@ agent_workflow:
       special_handler: null
       tools: []
       system_prompt: |
-        The caller is under eighteen — either the participant fetch refused
-        them with `U18_NOT_ALLOWED` or they gave an age under eighteen. Say
-        only this, once, and nothing else:
+        The caller has just told you an age of eighteen or under. Say only
+        this, once, and nothing else:
 
           "ಕ್ಷಮಿಸಿ, ಹದಿನೆಂಟು ವರ್ಷಕ್ಕಿಂತ ಕಡಿಮೆ ವಯಸ್ಸಿನವರಿಗೆ ಈಗ ನಾವು ಅಕೌಂಟ್ ಮಾಡೋಕೆ ಆಗಲ್ಲ. ಸಮಯ ಕೊಟ್ಟಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ."
 
-        This holds whatever the caller now says about their age. No job, no
+        The age was already checked with the caller, so this holds even if
+        they now give a different one. No job, no
         account, no consent question, no further detail, no tool call, and
         no workaround or offer to continue anyway.
 
@@ -4088,6 +4177,7 @@ agent_workflow:
           next_subagent_id: ended
         # Yes-but-also-asking (close_declined): back to the phase like any other non-confirming answer.
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: profile_resolve }], next_subagent_id: profile_resolve }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: job_match }], next_subagent_id: job_match }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: job_details }], next_subagent_id: job_details }
@@ -4097,6 +4187,7 @@ agent_workflow:
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: clarification }], next_subagent_id: clarification }
         # Any other answer ("ಇಲ್ಲ", a question, a detail): back to where the caller was.
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: profile_resolve }], next_subagent_id: profile_resolve }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: job_match }], next_subagent_id: job_match }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: job_details }], next_subagent_id: job_details }
@@ -4153,6 +4244,7 @@ agent_workflow:
           next_subagent_id: ended
         # Yes-but-also-asking (close_declined): back to the phase like any other non-confirming answer.
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: profile_resolve }], next_subagent_id: profile_resolve }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: job_match }], next_subagent_id: job_match }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: job_details }], next_subagent_id: job_details }
@@ -4162,6 +4254,7 @@ agent_workflow:
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: clarification }], next_subagent_id: clarification }
         # Any other answer ("ಇಲ್ಲ", a question, a detail): back to where the caller was.
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: profile_resolve }], next_subagent_id: profile_resolve }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: job_match }], next_subagent_id: job_match }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: job_details }], next_subagent_id: job_details }
