@@ -2762,3 +2762,23 @@ def test_caller_value_wins_at_save_profile():
     tc = ToolCall(tool_use_id="t2", tool_name="save_profile", input_params={})
     agent._enforce_session_only(tc, bundle)
     assert tc.input_params["name"] == "Ravi"
+
+
+@pytest.mark.parametrize("metadata", ["[1, 2]", '"text"', "42", "null"])
+def test_agent_caller_consent_non_object_json_metadata_defaults_anonymous(metadata):
+    """Agent-caller consent path: JSON metadata that is not an object must not crash."""
+    agent, memory, _trust = _make_agent_with_consent(
+        consent_prompt="Agree?", session_data={"current_subagent_id": "market_truth"})
+    ti = _turn_input("hello")
+    ti.caller_agent_id = "agent-1"
+    ti.metadata = metadata
+    agent.process_turn(ti)
+    writes = [c.args[4] for c in memory.write.call_args_list
+              if c.args[2] == "session" and c.args[3] == "user_storage_mode"]
+    assert writes == ["anonymous"]
+
+
+def test_user_context_of_deeply_nested_json_returns_empty():
+    ti = _turn_input()
+    ti.metadata = "[" * 100_000 + "]" * 100_000
+    assert _user_context_of(ti) == {}

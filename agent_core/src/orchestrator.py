@@ -138,7 +138,7 @@ def _user_context_of(turn_input: Any) -> dict:
     if isinstance(meta, str):
         try:
             meta = json.loads(meta) if meta.strip() else None
-        except ValueError:
+        except (ValueError, RecursionError):
             logger.warning("orchestrator.metadata_unparseable", extra={
                 "operation": "orchestrator.user_context", "status": "skipped",
                 "reason": "invalid_json"})
@@ -1486,6 +1486,8 @@ class AgentCore(AgentCoreBase):
                             meta = json.loads(meta)
                         except Exception:
                             meta = {}
+                    if not isinstance(meta, dict):
+                        meta = {}
                     consent_granted = meta.get("consent_granted", False)
                     user_storage_mode = "saved" if consent_granted else "anonymous"
                     self._write_memory_sync(session_id, user_id, "session", "user_storage_mode", user_storage_mode)
