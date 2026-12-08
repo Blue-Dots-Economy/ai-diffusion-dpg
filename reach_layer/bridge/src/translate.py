@@ -17,6 +17,7 @@ from typing import Any, Optional
 from src.identity import (
     IdentityError,
     UserContextLimits,
+    dropped_keys_log_fields,
     extract_caller_phone,
     extract_user_context,
 )
@@ -229,7 +230,7 @@ def to_turn_request(
         logger.info(
             "bridge.user_context",
             extra={"operation": "bridge.user_context", "status": "success",
-                   "keys": sorted(user_context), "dropped": sorted(dropped)},
+                   "keys": sorted(user_context), **dropped_keys_log_fields(dropped)},
         )
     turn: dict[str, Any] = {
         # One session per CALL; the phone stays as the identity in user_id,

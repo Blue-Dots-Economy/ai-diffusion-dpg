@@ -450,3 +450,21 @@ def test_user_context_apply_failure_persists_nothing(monkeypatch):
     report = boot.run_sync(b, user_context={"lang": "kn", "age": "34"}, **deps)
     assert report.outcomes == {"user_context": "failed"}
     assert rec.writes == [(LATCH, True)] and rec.persistent == []
+
+
+def test_user_context_dropped_log_is_bounded(caplog):
+    """MCP callers reach Agent Core without bridge caps: the dropped-key log stays bounded."""
+    boot = SessionBootstrap.from_config(uc_config(UC_STEP), POL)
+    rec, b = Rec(), bundle()
+    uc = {f"k{i:03d}_" + "x" * 200: "v" for i in range(50)}
+    uc.update({"bad key!": "v", "€uro": "v"})                 # fail the key pattern
+    with caplog.at_level("INFO", logger="src.session_bootstrap"):
+        boot.run_sync(b, user_context=uc, **sync_deps(rec))
+    record = next(r for r in caplog.records if r.getMessage() == "session_bootstrap.user_context")
+    assert record.dropped_count == 52
+    assert record.dropped_invalid_key_count == 2
+    assert len(record.dropped) == 32
+    assert all(len(k) <= 64 for k in record.dropped)
+    assert all(v == "unmapped" for v in record.dropped.values())
+    text = repr(record.__dict__)
+    assert "bad key" not in text and "uro" not in text and "x" * 65 not in text

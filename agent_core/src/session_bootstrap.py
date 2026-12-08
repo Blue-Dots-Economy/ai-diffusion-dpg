@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
@@ -28,6 +29,36 @@ from src.session_context import UserContextStep, apply_user_context, protected_t
 from src.tool_results import ToolResultPolicies, TurnToolCache
 
 logger = logging.getLogger(__name__)
+
+_LOG_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+$", re.ASCII)
+_MAX_LOGGED_DROPPED = 32
+_MAX_LOGGED_KEY_LENGTH = 64
+
+
+def _dropped_log_fields(dropped: dict[str, str]) -> dict[str, Any]:
+    """Bound the dropped-key log fields; caller-supplied names are untrusted.
+
+    MCP and other direct callers reach Agent Core without the bridge's caps,
+    so the key names are bounded here: at most 32 names, each cut to 64
+    characters. A key that does not match the plain key pattern is counted
+    only, never logged, since its text may be arbitrary caller data.
+
+    Args:
+        dropped: Map of dropped (normalised) key to reason.
+
+    Returns:
+        ``dropped`` (bounded name→reason map), ``dropped_count`` (all dropped
+        keys) and ``dropped_invalid_key_count`` (keys logged as a count only).
+    """
+    logged: dict[str, str] = {}
+    invalid = 0
+    for name, reason in dropped.items():
+        if not _LOG_KEY_RE.match(name):
+            invalid += 1
+            continue
+        if len(logged) < _MAX_LOGGED_DROPPED:
+            logged[name[:_MAX_LOGGED_KEY_LENGTH]] = reason
+    return {"dropped": logged, "dropped_count": len(dropped), "dropped_invalid_key_count": invalid}
 
 LATCH = "bootstrap_done"
 USER_CONTEXT = "user_context"
@@ -216,7 +247,8 @@ class SessionBootstrap:
         logger.info("session_bootstrap.user_context", extra={
             "operation": "session_bootstrap.user_context", "status": "success",
             "applied": list(outcome.applied), "overridden": list(outcome.overridden),
-            "dropped": dict(outcome.dropped), "latency_ms": int((time.monotonic() - t0) * 1000)})
+            **_dropped_log_fields(outcome.dropped),
+            "latency_ms": int((time.monotonic() - t0) * 1000)})
         _count_user_context(
             ["overridden" if k in overridden else "applied" for k in outcome.applied]
             + list(outcome.dropped.values()))

@@ -142,3 +142,33 @@ def extract_user_context(
             continue
         kept[key] = value
     return kept, dropped
+
+
+_MAX_LOGGED_DROPPED = 32
+_MAX_LOGGED_KEY_LENGTH = 64
+
+
+def dropped_keys_log_fields(dropped: list[str]) -> dict[str, list[str] | int]:
+    """Bound dropped ``user_context`` key names for logging.
+
+    Key names come from the client, so they are untrusted: at most 32 names
+    are logged, each cut to 64 characters, and a name that does not match the
+    plain key pattern is counted only — its text is never logged.
+
+    Args:
+        dropped: Dropped key names from ``extract_user_context``.
+
+    Returns:
+        ``dropped`` (bounded, sorted names), ``dropped_count`` (all dropped
+        entries) and ``dropped_invalid_key_count`` (names counted only).
+    """
+    names: list[str] = []
+    invalid = 0
+    for name in dropped:
+        if not _USER_CONTEXT_KEY_RE.match(name):
+            invalid += 1
+            continue
+        if len(names) < _MAX_LOGGED_DROPPED:
+            names.append(name[:_MAX_LOGGED_KEY_LENGTH])
+    return {"dropped": sorted(names), "dropped_count": len(dropped),
+            "dropped_invalid_key_count": invalid}

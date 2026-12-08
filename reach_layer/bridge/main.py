@@ -151,6 +151,8 @@ def main() -> None:
         "hangup_tool_name": bridge.get("hangup_tool_name", ""),
         "tool_status_phrases": bridge.get("tool_status_phrases", {}),
         "timeout_s": float(bridge.get("timeout_s", 60.0)),
+        # Caps on metadata.user_context (max_keys, max_key_length, max_value_length).
+        "user_context": dict(bridge.get("user_context") or {}),
     }
 
     logger.info("bridge.startup",
