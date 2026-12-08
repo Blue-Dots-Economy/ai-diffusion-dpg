@@ -293,4 +293,6 @@ def test_user_context_dropped_log_is_bounded(caplog):
     assert len(record.dropped) == 32
     assert all(len(n) <= 64 for n in record.dropped)
     text = repr(record.__dict__)
-    assert "bad key" not in text and "uro" not in text and "y" * 65 not in text
+    assert "bad key" not in text
+    assert "uro" not in text
+    assert "y" * 65 not in text

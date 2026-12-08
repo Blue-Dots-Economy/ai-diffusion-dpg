@@ -1027,9 +1027,11 @@ def test_user_context_step_valid():
     m = MergedConfig.validate_full(_boot([_uc()]))
     step = m.session_bootstrap.steps[0]
     assert step.keys["city"].aliases == ["city", "location_city"]
-    assert step.keys["city"].type == "string" and step.keys["city"].max_length == 200
+    assert step.keys["city"].type == "string"
+    assert step.keys["city"].max_length == 200
     assert step.keys["city"].scope == "session"
-    assert "N/A" in step.empty_values and step.protected_targets == []
+    assert "N/A" in step.empty_values
+    assert step.protected_targets == []
 
 
 def test_user_context_can_mix_with_tool_step():
@@ -1039,8 +1041,9 @@ def test_user_context_can_mix_with_tool_step():
 
 def test_user_context_rejects_framework_protected_target():
     keys = {"k": {"aliases": ["k"], "targets": ["bootstrap_done"]}}
+    cfg = _boot([_uc(keys)])
     with pytest.raises(ValueError, match="protected"):
-        MergedConfig.validate_full(_boot([_uc(keys)]))
+        MergedConfig.validate_full(cfg)
 
 
 def test_user_context_rejects_consent_field_target():
@@ -1052,37 +1055,44 @@ def test_user_context_rejects_consent_field_target():
 
 def test_user_context_rejects_listed_protected_target():
     keys = {"k": {"aliases": ["k"], "targets": ["has_age"]}}
+    cfg = _boot([_uc(keys, protected_targets=["has_age"])])
     with pytest.raises(ValueError, match="protected"):
-        MergedConfig.validate_full(_boot([_uc(keys, protected_targets=["has_age"])]))
+        MergedConfig.validate_full(cfg)
 
 
 def test_user_context_rejects_duplicate_alias():
     keys = {"a": {"aliases": ["city"], "targets": ["x"]}, "b": {"aliases": ["City"], "targets": ["y"]}}
+    cfg = _boot([_uc(keys)])
     with pytest.raises(ValueError, match="alias"):
-        MergedConfig.validate_full(_boot([_uc(keys)]))
+        MergedConfig.validate_full(cfg)
 
 
 def test_user_context_rejects_two_steps():
+    cfg = _boot([_uc(), _uc()])
     with pytest.raises(ValueError, match="user_context"):
-        MergedConfig.validate_full(_boot([_uc(), _uc()]))
+        MergedConfig.validate_full(cfg)
 
 
 def test_enum_requires_values():
     keys = {"k": {"aliases": ["k"], "targets": ["x"], "type": "enum"}}
+    cfg = _boot([_uc(keys)])
     with pytest.raises(ValueError, match="values"):
-        MergedConfig.validate_full(_boot([_uc(keys)]))
+        MergedConfig.validate_full(cfg)
 
 
 def test_user_context_rejects_bool_type_and_empty_keys():
+    cfg = _boot([_uc({"k": {"aliases": ["k"], "targets": ["x"], "type": "bool"}})])
     with pytest.raises(ValueError):
-        MergedConfig.validate_full(_boot([_uc({"k": {"aliases": ["k"], "targets": ["x"], "type": "bool"}})]))
+        MergedConfig.validate_full(cfg)
+    cfg = _boot([_uc({})])
     with pytest.raises(ValueError):
-        MergedConfig.validate_full(_boot([_uc({})]))
+        MergedConfig.validate_full(cfg)
 
 
 def test_tool_step_still_requires_read_connector():
+    cfg = _boot([{"type": "tool", "tool": "ghost"}, _uc()])
     with pytest.raises(ValueError, match="is not a read connector"):
-        MergedConfig.validate_full(_boot([{"type": "tool", "tool": "ghost"}, _uc()]))
+        MergedConfig.validate_full(cfg)
 
 
 @pytest.mark.parametrize("target", [
@@ -1091,8 +1101,9 @@ def test_tool_step_still_requires_read_connector():
 ])
 def test_user_context_rejects_framework_owned_session_keys(target):
     keys = {"k": {"aliases": ["k"], "targets": [target]}}
+    cfg = _boot([_uc(keys)])
     with pytest.raises(ValueError, match="protected"):
-        MergedConfig.validate_full(_boot([_uc(keys)]))
+        MergedConfig.validate_full(cfg)
 
 
 def test_user_context_rejects_consent_field_on_internal_connector():

@@ -266,7 +266,9 @@ async def test_user_context_skipped_when_empty(mode, user_context):
     boot, rec, b = SessionBootstrap.from_config(uc_config(UC_STEP), POL), AsyncRec(), bundle()
     report = await _run(boot, b, rec, mode, user_context)
     assert report.outcomes == {"user_context": "skipped"}
-    assert rec.writes == [(LATCH, True)] and rec.persistent == [] and rec.calls == []
+    assert rec.writes == [(LATCH, True)]
+    assert rec.persistent == []
+    assert rec.calls == []
 
 
 @pytest.mark.parametrize("mode", ["sync", "async"])
@@ -274,7 +276,8 @@ async def test_user_context_only_config(mode):
     boot, rec, b = SessionBootstrap.from_config(uc_config(UC_STEP), POL), AsyncRec(), bundle()
     assert boot.has_tool_steps is False
     report = await _run(boot, b, rec, mode, {"age": "34"})
-    assert report.outcomes == {"user_context": "ok"} and b.session["campaign_age"] == 34
+    assert report.outcomes == {"user_context": "ok"}
+    assert b.session["campaign_age"] == 34
     assert rec.writes == [(LATCH, True), ("campaign_age", 34)]
 
 
@@ -313,13 +316,16 @@ def test_user_context_log_and_metric_have_no_values(caplog, monkeypatch):
         boot.run_sync(b, user_context={"city": "SecretTown", "age": "NA", "foo": "SecretBar"},
                       **sync_deps(rec, result=profile_result()))
     record = next(r for r in caplog.records if r.getMessage() == "session_bootstrap.user_context")
-    assert record.operation == "session_bootstrap.user_context" and record.status == "success"
-    assert record.applied == ["location"] and record.overridden == ["location"]
+    assert record.operation == "session_bootstrap.user_context"
+    assert record.status == "success"
+    assert record.applied == ["location"]
+    assert record.overridden == ["location"]
     assert record.dropped == {"age": "empty", "foo": "unmapped"}
     assert isinstance(record.latency_ms, int)
     for r in caplog.records:
         text = r.getMessage() + repr(r.__dict__)
-        assert "SecretTown" not in text and "SecretBar" not in text
+        assert "SecretTown" not in text
+        assert "SecretBar" not in text
     assert all(set(attrs) == {"outcome"} for _, attrs in calls)
     assert sorted(a["outcome"] for _, a in calls) == ["empty", "overridden", "unmapped"]
 
@@ -334,9 +340,11 @@ def test_user_context_mapper_error_marks_failed(caplog, monkeypatch):
     boot, rec, b = SessionBootstrap.from_config(uc_config(UC_STEP), POL), Rec(), bundle()
     with caplog.at_level("INFO", logger="src.session_bootstrap"):
         report = boot.run_sync(b, user_context={"location": "X"}, **sync_deps(rec))
-    assert report.outcomes == {"user_context": "failed"} and rec.writes == [(LATCH, True)]
+    assert report.outcomes == {"user_context": "failed"}
+    assert rec.writes == [(LATCH, True)]
     record = next(r for r in caplog.records if r.getMessage() == "session_bootstrap.user_context")
-    assert record.status == "failure" and record.error == "KeyError"
+    assert record.status == "failure"
+    assert record.error == "KeyError"
     assert calls == [{"outcome": "error"}]
 
 
@@ -346,7 +354,8 @@ def test_from_config_protects_consent_fields():
     step = {**UC_STEP, "keys": {"t": {"aliases": ["t"], "targets": ["user_terms"]}}}
     boot, rec, b = SessionBootstrap.from_config(uc_config(step, connectors=connectors), POL), Rec(), bundle()
     boot.run_sync(b, user_context={"t": "yes"}, **sync_deps(rec))
-    assert "user_terms" not in b.session and rec.writes == [(LATCH, True)]
+    assert "user_terms" not in b.session
+    assert rec.writes == [(LATCH, True)]
 
 
 @pytest.mark.parametrize("mode", ["sync", "async"])
@@ -356,7 +365,9 @@ async def test_latch_blocks_second_run(mode):
     assert boot.needed(b) is False
     rec2 = AsyncRec()
     report = await _run(boot, b, rec2, mode, {"location": "Mysuru"})
-    assert report.outcomes == {} and rec2.writes == [] and rec2.calls == []
+    assert report.outcomes == {}
+    assert rec2.writes == []
+    assert rec2.calls == []
     assert b.session["stored_location"] == "Dharwad"
 
 
@@ -382,7 +393,8 @@ async def test_user_context_before_tool_visible_to_tool_at_call_time(mode):
             return observe(tc)
         deps["execute"] = execute
         await boot.run_async(b, user_context={"location": "Dharwad"}, **deps)
-    assert seen and seen[0]["stored_location"] == "Dharwad"   # campaign value visible to the tool
+    assert seen   # campaign value visible to the tool
+    assert seen[0]["stored_location"] == "Dharwad"
     assert b.session["stored_location"] == "Hubli"            # later tool still wins (config order)
     assert [w for w in rec.writes if w[0] == "stored_location"] == [
         ("stored_location", "Dharwad"), ("stored_location", "Hubli")]
@@ -399,7 +411,9 @@ async def test_user_context_mapper_error_marks_failed_both_paths(mode, monkeypat
     boot, rec, b = SessionBootstrap.from_config(uc_config(UC_STEP), POL), AsyncRec(), bundle()
     report = await _run(boot, b, rec, mode, {"location": "X"})
     assert report.outcomes == {"user_context": "failed"}
-    assert rec.writes == [(LATCH, True)] and rec.persistent == [] and "stored_location" not in b.session
+    assert rec.writes == [(LATCH, True)]
+    assert rec.persistent == []
+    assert "stored_location" not in b.session
     assert calls == [{"outcome": "error"}]
 
 
@@ -409,7 +423,9 @@ async def test_user_context_non_dict_skipped(mode, user_context):
     boot, rec, b = SessionBootstrap.from_config(uc_config(UC_STEP), POL), AsyncRec(), bundle()
     report = await _run(boot, b, rec, mode, user_context)
     assert report.outcomes == {"user_context": "skipped"}
-    assert rec.writes == [(LATCH, True)] and rec.persistent == [] and "stored_location" not in b.session
+    assert rec.writes == [(LATCH, True)]
+    assert rec.persistent == []
+    assert "stored_location" not in b.session
 
 
 @pytest.mark.parametrize("mode", ["sync", "async"])
@@ -431,7 +447,9 @@ async def test_write_persistent_error_logged_without_value(mode, caplog):
         report = call() if mode == "sync" else await call()
     assert report.outcomes == {"user_context": "ok"}
     record = next(r for r in caplog.records if r.getMessage() == "session_bootstrap.persist_error")
-    assert record.scope == "persistent" and record.status == "failure" and record.error == "RuntimeError"
+    assert record.scope == "persistent"
+    assert record.status == "failure"
+    assert record.error == "RuntimeError"
     assert all("SecretLang" not in (r.getMessage() + repr(r.__dict__)) for r in caplog.records)
 
 
@@ -449,7 +467,8 @@ def test_user_context_apply_failure_persists_nothing(monkeypatch):
     deps = {**sync_deps(rec), "write_persistent": lambda k, v: rec.persistent.append((k, v))}
     report = boot.run_sync(b, user_context={"lang": "kn", "age": "34"}, **deps)
     assert report.outcomes == {"user_context": "failed"}
-    assert rec.writes == [(LATCH, True)] and rec.persistent == []
+    assert rec.writes == [(LATCH, True)]
+    assert rec.persistent == []
 
 
 def test_user_context_dropped_log_is_bounded(caplog):
@@ -467,4 +486,6 @@ def test_user_context_dropped_log_is_bounded(caplog):
     assert all(len(k) <= 64 for k in record.dropped)
     assert all(v == "unmapped" for v in record.dropped.values())
     text = repr(record.__dict__)
-    assert "bad key" not in text and "uro" not in text and "x" * 65 not in text
+    assert "bad key" not in text
+    assert "uro" not in text
+    assert "x" * 65 not in text
