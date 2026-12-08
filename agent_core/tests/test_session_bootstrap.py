@@ -358,3 +358,95 @@ async def test_latch_blocks_second_run(mode):
     report = await _run(boot, b, rec2, mode, {"location": "Mysuru"})
     assert report.outcomes == {} and rec2.writes == [] and rec2.calls == []
     assert b.session["stored_location"] == "Dharwad"
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_user_context_before_tool_visible_to_tool_at_call_time(mode):
+    boot, b = SessionBootstrap.from_config(uc_config(UC_STEP, TOOL_STEP), POL), bundle()
+    seen = []
+
+    def observe(tc):
+        seen.append(dict(b.session))
+        return profile_result()
+
+    if mode == "sync":
+        rec = Rec()
+        deps = sync_deps(rec)
+        deps["execute"] = observe
+        boot.run_sync(b, user_context={"location": "Dharwad"}, **deps)
+    else:
+        rec = AsyncRec()
+        deps = async_deps(rec)
+
+        async def execute(tc):
+            return observe(tc)
+        deps["execute"] = execute
+        await boot.run_async(b, user_context={"location": "Dharwad"}, **deps)
+    assert seen and seen[0]["stored_location"] == "Dharwad"   # campaign value visible to the tool
+    assert b.session["stored_location"] == "Hubli"            # later tool still wins (config order)
+    assert [w for w in rec.writes if w[0] == "stored_location"] == [
+        ("stored_location", "Dharwad"), ("stored_location", "Hubli")]
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_user_context_mapper_error_marks_failed_both_paths(mode, monkeypatch):
+    import src.session_bootstrap as sb
+    from src.session_context import UserContextOutcome
+    calls = []
+    monkeypatch.setattr(sb, "_user_context_counter",
+                        lambda: SimpleNamespace(add=lambda n, attrs: calls.append(attrs)))
+    monkeypatch.setattr(sb, "apply_user_context", lambda *a: UserContextOutcome(error="KeyError"))
+    boot, rec, b = SessionBootstrap.from_config(uc_config(UC_STEP), POL), AsyncRec(), bundle()
+    report = await _run(boot, b, rec, mode, {"location": "X"})
+    assert report.outcomes == {"user_context": "failed"}
+    assert rec.writes == [(LATCH, True)] and rec.persistent == [] and "stored_location" not in b.session
+    assert calls == [{"outcome": "error"}]
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+@pytest.mark.parametrize("user_context", ["Dharwad", ["location", "Dharwad"], 42])
+async def test_user_context_non_dict_skipped(mode, user_context):
+    boot, rec, b = SessionBootstrap.from_config(uc_config(UC_STEP), POL), AsyncRec(), bundle()
+    report = await _run(boot, b, rec, mode, user_context)
+    assert report.outcomes == {"user_context": "skipped"}
+    assert rec.writes == [(LATCH, True)] and rec.persistent == [] and "stored_location" not in b.session
+
+
+@pytest.mark.parametrize("mode", ["sync", "async"])
+async def test_write_persistent_error_logged_without_value(mode, caplog):
+    step = {**UC_STEP, "keys": {"lang": {"aliases": ["lang"], "targets": ["preferred_language"],
+                                         "scope": "persistent"}}}
+    boot, rec, b = SessionBootstrap.from_config(uc_config(step), POL), AsyncRec(), bundle()
+    if mode == "sync":
+        def boom(k, v):
+            raise RuntimeError("down")
+        deps = {**sync_deps(rec), "write_persistent": boom}
+        call = lambda: boot.run_sync(b, user_context={"lang": "SecretLang"}, **deps)  # noqa: E731
+    else:
+        async def aboom(k, v):
+            raise RuntimeError("down")
+        deps = {**async_deps(rec), "write_persistent": aboom}
+        call = lambda: boot.run_async(b, user_context={"lang": "SecretLang"}, **deps)  # noqa: E731
+    with caplog.at_level("INFO", logger="src.session_bootstrap"):
+        report = call() if mode == "sync" else await call()
+    assert report.outcomes == {"user_context": "ok"}
+    record = next(r for r in caplog.records if r.getMessage() == "session_bootstrap.persist_error")
+    assert record.scope == "persistent" and record.status == "failure" and record.error == "RuntimeError"
+    assert all("SecretLang" not in (r.getMessage() + repr(r.__dict__)) for r in caplog.records)
+
+
+def test_user_context_apply_failure_persists_nothing(monkeypatch):
+    class BadSession(dict):
+        def __setitem__(self, k, v):
+            if k == "campaign_age":
+                raise RuntimeError("readonly")
+            super().__setitem__(k, v)
+    step = {**UC_STEP, "keys": {"lang": {"aliases": ["lang"], "targets": ["preferred_language"],
+                                         "scope": "persistent"},
+                                "age": {"aliases": ["age"], "targets": ["campaign_age"], "type": "int"}}}
+    boot, rec = SessionBootstrap.from_config(uc_config(step), POL), AsyncRec()
+    b = SimpleNamespace(session=BadSession(), profile={}, tool_results=[])
+    deps = {**sync_deps(rec), "write_persistent": lambda k, v: rec.persistent.append((k, v))}
+    report = boot.run_sync(b, user_context={"lang": "kn", "age": "34"}, **deps)
+    assert report.outcomes == {"user_context": "failed"}
+    assert rec.writes == [(LATCH, True)] and rec.persistent == []

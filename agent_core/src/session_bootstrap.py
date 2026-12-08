@@ -200,18 +200,18 @@ class SessionBootstrap:
             _count_user_context(["error"])
             return "failed"
         try:
-            for scope, target, value in outcome.writes:
-                if scope == "persistent":
-                    persistent.append((target, value))
-                else:
-                    bundle.session[target] = value
-                    writes.append((target, value))
-        except Exception as e:
+            session_writes = [(t, v) for scope, t, v in outcome.writes if scope != "persistent"]
+            persistent_writes = [(t, v) for scope, t, v in outcome.writes if scope == "persistent"]
+            for target, value in session_writes:
+                bundle.session[target] = value
+        except Exception as e:                            # nothing reaches the shared lists
             logger.error("session_bootstrap.user_context", extra={
                 "operation": "session_bootstrap.user_context", "status": "failure",
                 "error": type(e).__name__, "latency_ms": int((time.monotonic() - t0) * 1000)})
             _count_user_context(["error"])
             return "failed"
+        writes.extend(session_writes)
+        persistent.extend(persistent_writes)
         overridden = set(outcome.overridden)
         logger.info("session_bootstrap.user_context", extra={
             "operation": "session_bootstrap.user_context", "status": "success",
@@ -366,6 +366,16 @@ class SessionBootstrap:
         writes: list = []
         persistent: list = []
 
+        # A user_context step ahead of every tool step is folded before the tasks
+        # start, so tools see its values in session (matching the sync path).
+        # It keeps its config-order slot for persistence and reporting.
+        prefolded: set[int] = set()
+        for i, step in enumerate(self._steps):
+            if isinstance(step, BootstrapStep):
+                break
+            outcomes[USER_CONTEXT] = self._user_context(bundle, step, user_context, writes, persistent)
+            prefolded.add(i)
+
         async def one(i: int, step: BootstrapStep):
             if step.requires_consent and not await check_consent(step.tool):
                 return i, step, None, "skipped_consent"
@@ -397,7 +407,8 @@ class SessionBootstrap:
                     "operation": "session_bootstrap.step", "status": "failure", "error": type(e).__name__})
         for i, step in enumerate(self._steps):           # apply in config order
             if isinstance(step, UserContextStep):
-                outcomes[USER_CONTEXT] = self._user_context(bundle, step, user_context, writes, persistent)
+                if i not in prefolded:
+                    outcomes[USER_CONTEXT] = self._user_context(bundle, step, user_context, writes, persistent)
                 continue
             if i not in finished:
                 outcome = "timeout" if id(tasks[i]) in pending_ids else "failed"
