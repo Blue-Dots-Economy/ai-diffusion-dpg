@@ -23,7 +23,7 @@
 - **Request field.** The field is `metadata.user_context`: a flat object. Values must be str, int, float or bool. Objects, lists and null are dropped per key (§6.1).
 - **Bridge caps (defaults):** `max_keys: 32`, `max_key_length: 64`, key pattern `^[A-Za-z0-9_.-]+$`, `max_value_length: 512`. An oversize value is dropped, never truncated (§6.2).
 - **Default empty values:** `["", "-", "NA", "N/A", "Not Available", "null", "None"]`, matched trimmed and case-insensitively. An empty value never writes or overrides anything (§6.3).
-- **Per-key defaults:** `max_length: 200` and `type: string`. Allowed types are `string`, `int`, `bool` and `enum` (which needs `values`) (§6.3).
+- **Per-key defaults:** `max_length: 200` and `type: string`. Allowed types are `string`, `int` and `enum` (which needs `values`). There is no `bool`: the memory session schema has no bool type (enum/string/int/list), so a bool target could never be declared (§6.3, amended).
 - **Framework-protected targets, listed in code:** `user_id`, `journey_id`, `bootstrap_done`, `current_subagent_id`, `session_ended`. To these the validator adds every field in any connector's `invocation_rules.consent_session_fields`, plus the step's `protected_targets` (§6.4).
 - **Logs and metrics carry key names and reasons, never values.** Log events are `bridge.user_context` and `session_bootstrap.user_context`. The metric is `agent_core.session_bootstrap.user_context_keys_total{outcome}` with outcomes `applied`, `overridden`, `empty`, `unmapped`, `coerce_failed`, `too_long` and `protected` (§6.9).
 - **Repo rules.**
@@ -120,7 +120,7 @@ git commit -m "feat(bridge): forward metadata.user_context to Agent Core"
 
 **Interfaces:**
 - Produces, in the runtime `config.py`:
-  - `UserContextKeyConfig`: `aliases: list[str]` (min 1), `targets: list[str]` (min 1), `type: Literal["string","int","bool","enum"] = "string"`, `values: list[str] = []` (required non-empty when `type == "enum"`), `max_length: int = Field(200, gt=0)`, `scope: Literal["session","persistent"] = "session"`.
+  - `UserContextKeyConfig`: `aliases: list[str]` (min 1), `targets: list[str]` (min 1), `type: Literal["string","int","enum"] = "string"`, `values: list[str] = []` (required non-empty when `type == "enum"`), `max_length: int = Field(200, gt=0)`, `scope: Literal["session","persistent"] = "session"`.
   - `ToolBootstrapStep` is today's `SessionBootstrapStep` (`type: Literal["tool"]`).
   - `UserContextBootstrapStep`: `type: Literal["user_context"]`, `keys: dict[str, UserContextKeyConfig]` (min 1), `empty_values: list[str]` (defaults to the Global Constraints list), `protected_targets: list[str] = []`.
   - `SessionBootstrapStep = Annotated[Union[ToolBootstrapStep, UserContextBootstrapStep], Field(discriminator="type")]`.
@@ -154,7 +154,7 @@ Expected: FAIL (a validation error on the unknown `type`, or the expected raises
 - The protected set is `FRAMEWORK_PROTECTED_TARGETS ∪ {f for c in connectors.read+write+identity for f in c.invocation_rules.consent_session_fields} ∪ step.protected_targets`.
 - Normalise aliases with `a.strip().lower().replace("-", "_")` and store them normalised (a `field_validator`).
 - Update the dev-kit mirror (lenient, same shape).
-- Update `_session_bootstrap_rules`. It skips the read-connector check for non-tool steps, and checks each user_context target against the session schema: name exists, and the declared type matches (`string→string`, `int→int`, `bool→string|enum` is not allowed, so `bool` must target a declared `bool`/`string`; follow whatever types the memory schema supports, which are `enum`, `string`, `int` and `list`, and reject a mismatch). For `scope: persistent`, check against `state.persistent` fields instead.
+- Update `_session_bootstrap_rules`. It skips the read-connector check for non-tool steps, and checks each user_context target against the session schema: the name must exist, and the declared type must match (step `string` → schema `string`; `int` → `int`; `enum` → `enum` or `string`). For `scope: persistent`, check against `state.persistent` fields instead.
 - `dev-kit/dev_kit/schema.py` keeps `session_bootstrap: Optional[dict]`, so no change is needed there. Confirm with `grep -n session_bootstrap dev-kit/dev_kit/schema.py`.
 
 - [ ] **Step 4: Run the tests and confirm they pass**
@@ -196,7 +196,7 @@ def test_too_long_dropped():               # 201 chars with default max_length �
 def test_coercion_table():                 # string←560010 → "560010"; string←True → coerce_failed;
                                            # int←"25" → 25; int←"twenty" → coerce_failed;
                                            # enum←"Male" with values [male,female] → "male" (case-insensitive match, canonical spelling);
-                                           # enum←"x" → coerce_failed; bool←"yes"/"true"/1 → True, bool←"maybe" → coerce_failed
+                                           # enum←"x" → coerce_failed
 def test_overridden_when_target_has_value(): # session {campaign_location: "Hubli"} → canonical "location" in overridden and applied
 def test_protected_target_never_written(): # protected={"user_terms"} and a key targeting it → dropped "protected" (defence in depth; config also rejects)
 def test_scope_carried_in_writes():        # scope persistent → ("persistent", target, value)
