@@ -332,7 +332,11 @@ conversation:
       that sentence.
       Never promise a call back, a time or a selection.
 
-      A caller who is busy and says they will talk later is a goodbye.
+      A caller who is busy and says they will talk later, or asks to be
+      called tomorrow, is a goodbye: "ಸರಿ, ಪರವಾಗಿಲ್ಲ. ಸಮಯ ಕೊಟ್ಟಿದ್ದಕ್ಕೆ
+      ಧನ್ಯವಾದ." It is NOT a do-not-call request.
+      A call-screening assistant, voicemail or recorded message is a goodbye
+      too (see "Not a person on the line").
       A caller who asks not to be called again is a goodbye too: comply
       at once, no persuasion, no last pitch: "ಖಂಡಿತ. ಇನ್ನು ನಮ್ಮ ಕಡೆಯಿಂದ
       ಕಾಲ್ ಬರಲ್ಲ."
@@ -891,6 +895,9 @@ preprocessing:
       - { pending: select_job, caller: "ಎಲೆಕ್ಟ್ರಿಷಿಯನ್ ಅಲ್ಲ, ವೆಲ್ಡರ್", out: { acts: [correct], relation: answers_other, slots: { trade: Welder } } }
       - { pending: select_job, caller: "ಫ್ಲಿಪ್‌ಕಾರ್ಟ್‌ದು", out: { acts: [select], relation: answers_pending, reference: { option: 1, spoken: "ಫ್ಲಿಪ್‌ಕಾರ್ಟ್‌ದು" } } }
       - { pending: select_job, caller: "ಎರಡನೇದರ ಬಗ್ಗೆ ಹೇಳಿ", out: { acts: [select], relation: answers_pending, reference: { option: 2, spoken: "ಎರಡನೇದರ" } } }
+      # One job was read out (here the third row offered); a bare yes selects it.
+      - { pending: single_job_offer, caller: "ಹೌದು, ಹೇಳಿ", out: { acts: [select], relation: answers_pending, reference: { option: 3, spoken: "ಹೌದು" } } }
+      - { pending: single_job_offer, caller: "ಸರಿ", out: { acts: [select], relation: answers_pending, reference: { option: 1, spoken: "ಸರಿ" } } }
       - { pending: submit_confirm, caller: "ಇಲ್ಲ, ಮೂರನೇದು ಹೇಳಿ", out: { acts: [deny, select], relation: answers_pending, reference: { option: 3, spoken: "ಮೂರನೇದು" } } }
       - { pending: age, caller: "ಸ್ಯಾಲರಿ ಎಷ್ಟು ಸಿಗುತ್ತೆ?", out: { acts: [ask], relation: new_topic, topic: salary } }
       # Declining jobs is not a goodbye; `close` would end the call.
@@ -899,6 +906,9 @@ preprocessing:
       - { pending: location, caller: "ನಾನು ಕೆಲಸ ಮಾಡ್ತಾ ಇದ್ದೀನಿ, ಬೇರೆ ಕೆಲಸ ಬೇಡ", out: { acts: [deny], relation: new_topic, topic: services } }
       - { pending: select_job, caller: "ಇವು ಯಾವುದೂ ಬೇಡ, ನನಗೆ ಜಾಬ್ ಬೇಡ", out: { acts: [deny], relation: new_topic, topic: services } }
       - { pending: select_job, caller: "ಈಗ ಬ್ಯುಸಿ ಇದ್ದೀನಿ, ಆಮೇಲೆ ಮಾತಾಡ್ತೀನಿ", out: { acts: [close], relation: new_topic } }
+      - { pending: trade, caller: "ನಾಳೆ ಕಾಲ್ ಮಾಡಿ", out: { acts: [close], relation: new_topic } }
+      # Not a person: a phone's call-screening assistant or a recorded message.
+      - { pending: trade, caller: "The person you are calling is using a call assistant. Please say your name and why you are calling.", out: { acts: [close], relation: new_topic } }
       # A goodbye is a goodbye wherever it lands. Without these, a caller
       # leaving part-way through was read as `acknowledge` against whatever
       # question was pending — the close never reached the termination gate,
@@ -959,7 +969,12 @@ preprocessing:
     act_intents:
       - { acts: [affirm], pending: wants_services, relation: answers_pending, intent: services_request }
       - { acts: [deny], pending: wants_services, relation: answers_pending, intent: services_declined }
-      - { acts: [deny], pending: use_saved_details, relation: answers_pending, intent: update_profile_request }
+      # A bare "no" to "still looking for <trade> in your saved town?" means the
+      # offer does not fit, not "change my details": it used to derive
+      # update_profile_request, which sent callers without consent on file into
+      # the full consent speech (campaign 1: 4240bcf5, b6467333, b132f650).
+      # Asking to change details is still update_profile_request (row below).
+      - { acts: [deny], pending: use_saved_details, relation: answers_pending, intent: saved_details_declined }
       - { acts: [request_change], topic: profile, intent: update_profile_request }
       - { acts: [affirm], pending: confirm_update, relation: answers_pending, intent: profile_update_confirmed }
       - { acts: [deny], pending: confirm_update, relation: answers_pending, intent: profile_update_declined }
@@ -968,6 +983,9 @@ preprocessing:
       - { acts: [deny], relation: new_topic, topic: services, intent: jobs_declined }
       - { acts: [deny], pending: consent, relation: answers_pending, intent: decline }
       - { acts: [select], pending: select_job, intent: job_pick }
+      - { acts: [select], pending: single_job_offer, intent: job_pick }
+      # "ಇಲ್ಲ" to the one job: show the next ones, never the same one again.
+      - { acts: [deny], pending: single_job_offer, relation: answers_pending, intent: explore_more }
       - { acts: [select], pending: submit_confirm, intent: job_pick }
       - { acts: [select], pending: select_service, intent: service_pick }
       - { acts: [select], pending: enquiry_confirm, intent: service_pick }
@@ -1196,7 +1214,11 @@ agent_workflow:
       never offer an unrelated row as though it answered them.
     - A field a row does not carry is silently omitted. Omit means say nothing:
       never announce a missing salary, qualification or count. No pay is normal
-      and not a reason to skip a job.
+      and not a reason to skip a job. A pay field of zero is the same as no
+      pay: omit it. Never call a job ಫ್ರೀ, ಉಚಿತ, "free", "ಸಂಬಳ ಇಲ್ಲ" or "no
+      remuneration" — a job was described as "free, no remuneration" on a
+      live call (campaign 1). Once you have said a job's pay, say the same
+      figures every time it comes up; never a different range.
     - Location precedence: what the caller says or confirms in this call beats
       the stored location. Never let a stored value override them and never
       contradict them with it.
@@ -1473,8 +1495,19 @@ agent_workflow:
     **Repeated indecision.** Do not pressure; gently probe for a blocker: "ಆಪ್ಷನ್‌ಗಳು
     ಸರಿ ಅನ್ಸುತ್ತೆ, ಆದ್ರೂ ತೀರ್ಮಾನ ನಿಂತಿದೆ — ಯಾವುದಾದ್ರೂ ಬೇರೆ ಕಾರಣ ಇದ್ಯಾ?"
 
-    **Busy / call me later.** Never promise a call back and do not ask for a
-    time (nothing on this call can record it). Thank them and let them go.
+    **Busy / call me later** ("ನಾಳೆ ಕಾಲ್ ಮಾಡಿ", "ಆಮೇಲೆ ಮಾಡಿ", "ಈಗ ಬ್ಯುಸಿ").
+    Never promise a call back and do not ask for a time (nothing on this call
+    can record it). Thank them and let them go:
+      "ಸರಿ, ಪರವಾಗಿಲ್ಲ. ಸಮಯ ಕೊಟ್ಟಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ."
+    This is NOT a do-not-call request: never say "ಇನ್ನು ನಮ್ಮ ಕಡೆಯಿಂದ ಕಾಲ್
+    ಬರಲ್ಲ" to them. A caller who asked to be called tomorrow was told exactly
+    that (campaign 1, 2 Dec).
+
+    **Not a person on the line.** A phone's call-screening assistant ("the
+    person you are calling is using a call assistant", "please say your name
+    and why you are calling"), a voicemail or an on-hold / network message is
+    not the caller. Never pitch to it, never ask it questions. Say once and
+    end: "ನಮಸ್ಕಾರ, ಬ್ಲೂ ಡಾಟ್ಸ್‌ನಿಂದ ಕೆಲಸದ ಬಗ್ಗೆ ಕಾಲ್ ಮಾಡಿದ್ವಿ. ಧನ್ಯವಾದ."
 
     **Off-topic request** (technical help, exams, anything not about work,
     training or this call): "ಇದರಲ್ಲಿ ನಾನು ಸಹಾಯ ಮಾಡೋಕೆ ಆಗಲ್ಲ, ನಾನು ಕೆಲಸ ಮತ್ತು
@@ -2217,9 +2250,10 @@ agent_workflow:
       # The gate reads this list, not the template's placeholders, so the two
       # are allowed to differ on purpose.
       fixed_opening_requires: [stored_trade, stored_location]
-      fixed_opening_prefix: "{stored_name} ಜೀ, "
-      fixed_opening_prefix_requires: [stored_name]
-      fixed_opening_prefix_unless: ["Unknown", "caller", "Caller", "N/A", "NA", "[ಬಳಕೆದಾರರ ಹೆಸರು]"]
+      # No name prefix (campaign 1, 2 Dec). stored_name was spoken raw: the
+      # placeholder "user" ("user ಜೀ") and Latin-script names the voice read
+      # badly. VoicERA's greeting now opens with the CSV contact_name, so the
+      # caller has already been greeted by name before this line.
       opening_phrase: >
         ನೀವು ಯಾವ ಥರದ ಕೆಲಸ ನೋಡ್ತಾ ಇದ್ದೀರಾ — ಅಥವಾ ಯಾವುದಾದ್ರೂ ಸರಿನಾ?
 
@@ -2289,6 +2323,13 @@ agent_workflow:
         Reading their answer:
           • Agreement in any wording ("ಹೌದು", "ಸರಿ", "ಸರಿ ಇದೆ", "ಆಗಬಹುದು") →
             done. Say nothing further; routing moves on with the stored values.
+          • A bare "ಇಲ್ಲ" / "ಬೇಡ" with nothing else → the saved work does not
+            fit. Never mention their details, changing them, an account or
+            consent. Ask Path B question 1 and nothing else:
+              "ಸರಿ. ಈಗ ನೀವು ಯಾವ ಥರದ ಕೆಲಸ ನೋಡ್ತಾ ಇದ್ದೀರಾ?"
+            If they then say they are not looking for work at all, offer the
+            other help (the "ಜಾಬ್ ಅಲ್ಲದೆ" line in Path B); if they want to
+            go, let them go.
           • They want different work → they have instructed you; never ask
             permission ("ಇದನ್ನ ... ಮಾಡ್ಲಾ?"). Say exactly, and nothing added:
               "ಸರಿ, <new trade> ಜಾಬ್‌ಗಳನ್ನ ನೋಡ್ತೀನಿ."
@@ -2395,6 +2436,10 @@ agent_workflow:
           session_writes: { consent_return_to: profile_update,
                             update_return_to: job_match, update_stage: "" }
         - intent: jobs_declined
+          next_subagent_id: profile_resolve
+        # Must out-rank the "*" profile-holder rule below, which would
+        # otherwise search the stored values the caller just said no to.
+        - intent: saved_details_declined
           next_subagent_id: profile_resolve
         - intent: services_request
           next_subagent_id: service_match
@@ -2700,6 +2745,16 @@ agent_workflow:
         - id: jobs_or_services
           when: [{ field: current_question, operator: contains, value: ["ಸಹಾಯ ಬೇಕಾ", "ಟ್ರೈನಿಂಗ್ ಥರದ"] }]
           expects: "ಬೇರೆ ಊರು, ಬೇರೆ ಟ್ರೇಡ್, ಅಥವಾ ಟ್ರೈನಿಂಗ್ ಥರದ ಸಹಾಯ"
+        # One job read out, ending "ಇದರ ಬಗ್ಗೆ ಮಾತಾಡೋಣವಾ?". Under select_job a
+        # bare "ಹೌದು" carried no option, derived nothing, fell to the "*"
+        # catch-all and the same job was read again (campaign 1: b79ca3af,
+        # ff5114d2, 2f1fb59d; up to 3 times). Here a yes IS the pick of the
+        # job just named. Must sit above select_job, which has no `when`.
+        - id: single_job_offer
+          when: [{ field: current_question, operator: contains, value: ["ಇದರ ಬಗ್ಗೆ ಮಾತಾಡೋಣವಾ", "ಇದರ ಬಗ್ಗೆ ಮಾತಾಡೋಣ"] }]
+          expects: "ಈಗ ಹೇಳಿದ ಒಂದೇ ಜಾಬ್ ಬಗ್ಗೆ ಮಾತಾಡೋಕೆ ಹೌದು/ಇಲ್ಲ. ಹೌದು = ಆ ಜಾಬ್ ಆಯ್ಕೆ: select, with the option number of the job named in the last reply"
+          options_from: { tool: fetch_jobs, fields: [role, company], id_field: item_id }
+          resolves_to: selected_job_item_id
         - id: select_job
           expects: "ಹೇಳಿದ ಜಾಬ್‌ಗಳಲ್ಲಿ ಒಂದು, ಅಥವಾ ಬೇರೆ ಹುಡುಕಾಟ"
           options_from: { tool: fetch_jobs, fields: [role, company], id_field: item_id }
