@@ -2641,3 +2641,124 @@ def test_sync_turn_still_writes_current_question_after_spec_d():
     writes = [c.args for c in agent._memory.write.call_args_list if c.args[3] == "current_question"]
     assert writes and writes[-1][2] == "session"
     assert writes[-1][4] == "क्या मैं इस नौकरी के लिए आवेदन भेज दूँ?"
+
+
+# ---------------------------------------------------------------------------
+# metadata.user_context → session bootstrap (session-user-context spec §6) — sync path
+# ---------------------------------------------------------------------------
+
+from src.orchestrator import _user_context_of  # noqa: E402
+
+_UC_STEP = {"type": "user_context",
+            "keys": {"name": {"aliases": ["contact_name", "name"], "targets": ["campaign_name"]}},
+            "empty_values": ["", "-", "NA", "N/A", "Not Available", "null", "None"]}
+_UC_CONFIG = {
+    "connectors": _BOOT_CONFIG["connectors"],
+    "session_bootstrap": {"timeout_ms": 1500,
+                          "steps": [{"type": "tool", "tool": "fetch_profile"}, _UC_STEP]},
+}
+_UC_ONLY_CONFIG = {"connectors": _BOOT_CONFIG["connectors"],
+                   "session_bootstrap": {"timeout_ms": 1500, "steps": [_UC_STEP]}}
+
+
+def _uc_agent(config=_UC_CONFIG):
+    agent, order = _boot_agent()
+    agent._tool_policies = ToolResultPolicies.from_config(config)
+    agent._bootstrap = SessionBootstrap.from_config(config, agent._tool_policies)
+    return agent, order
+
+
+def _uc_turn(metadata) -> TurnInput:
+    ti = _turn_input()
+    ti.metadata = metadata
+    return ti
+
+
+def _session_writes(agent, key):
+    return [c.args[4] for c in agent._memory.write.call_args_list
+            if c.args[2] == "session" and c.args[3] == key]
+
+
+def test_first_turn_applies_user_context():
+    agent, _order = _uc_agent()
+    agent.process_turn(_uc_turn({"user_context": {"contact_name": "Ravi"}}))
+    assert _session_writes(agent, "campaign_name") == ["Ravi"]
+    assert agent._memory.context_bundle.return_value.session["campaign_name"] == "Ravi"
+
+
+def test_second_turn_ignores_user_context():
+    agent, _order = _uc_agent()
+    agent.process_turn(_uc_turn({"user_context": {"contact_name": "Ravi"}}))
+    agent.process_turn(_uc_turn({"user_context": {"contact_name": "Suresh"}}))
+    assert _session_writes(agent, "campaign_name") == ["Ravi"]
+    assert agent._memory.context_bundle.return_value.session["campaign_name"] == "Ravi"
+
+
+def test_metadata_json_string_applies_user_context():
+    agent, _order = _uc_agent()
+    agent.process_turn(_uc_turn('{"user_context": {"contact_name": "Ravi"}}'))
+    assert _session_writes(agent, "campaign_name") == ["Ravi"]
+
+
+def test_user_context_only_without_gateway():
+    agent, _order = _uc_agent(_UC_ONLY_CONFIG)
+    agent._manager_agent._gateway = None
+    agent.process_turn(_uc_turn({"user_context": {"contact_name": "Ravi"}}))
+    assert _session_writes(agent, "campaign_name") == ["Ravi"]
+    assert _session_writes(agent, LATCH) == [True]
+
+
+def test_tool_steps_without_gateway_still_skip():
+    agent, _order = _uc_agent()
+    agent._manager_agent._gateway = None
+    agent.process_turn(_uc_turn({"user_context": {"contact_name": "Ravi"}}))
+    assert _session_writes(agent, "campaign_name") == []
+    assert _session_writes(agent, LATCH) == []
+
+
+def test_user_context_persistent_scope_writes_persistent_memory():
+    step = {**_UC_STEP, "keys": {"lang": {"aliases": ["lang"], "targets": ["preferred_language"],
+                                          "scope": "persistent"}}}
+    config = {"connectors": _BOOT_CONFIG["connectors"],
+              "session_bootstrap": {"timeout_ms": 1500, "steps": [step]}}
+    agent, _order = _uc_agent(config)
+    agent.process_turn(_uc_turn({"user_context": {"lang": "kn"}}))
+    persistent = [c.args[3:] for c in agent._memory.write.call_args_list if c.args[2] == "persistent"]
+    assert ("preferred_language", "kn") in persistent
+
+
+@pytest.mark.parametrize("metadata", [
+    None, {}, "", "not json", "[1, 2]", '{"user_context": "x"}', {"user_context": None},
+    {"user_context": ["a"]}, {"other": 1}, 42,
+])
+def test_user_context_of_malformed_returns_empty(metadata):
+    ti = _turn_input()
+    ti.metadata = metadata
+    assert _user_context_of(ti) == {}
+
+
+def test_user_context_of_reads_dict_and_json_string():
+    for meta in ({"user_context": {"a": "1"}}, '{"user_context": {"a": "1"}}'):
+        ti = _turn_input()
+        ti.metadata = meta
+        assert _user_context_of(ti) == {"a": "1"}
+    assert _user_context_of(object()) == {}
+
+
+def test_caller_value_wins_at_save_profile():
+    """The NLU-captured name outranks the campaign seed in save_profile params."""
+    from src.manager_agent import _normalise_session_only
+
+    agent = _make_agent()
+    agent._manager_agent._session_only_params = _normalise_session_only(
+        {"save_profile": {"name": ["name", "campaign_name"]}})
+    bundle = ContextBundle(session={"campaign_name": "Ravi", "name": "Ravi Kumar"}, profile={}, journey=None)
+    tc = ToolCall(tool_use_id="t1", tool_name="save_profile", input_params={"name": "Ravi"})
+    agent._enforce_session_only(tc, bundle)
+    assert tc.input_params["name"] == "Ravi Kumar"
+
+    # Without a caller-given name the campaign seed is the fallback.
+    bundle.session.pop("name")
+    tc = ToolCall(tool_use_id="t2", tool_name="save_profile", input_params={})
+    agent._enforce_session_only(tc, bundle)
+    assert tc.input_params["name"] == "Ravi"
