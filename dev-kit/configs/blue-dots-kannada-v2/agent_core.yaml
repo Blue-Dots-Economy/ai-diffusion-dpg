@@ -91,6 +91,27 @@ session_bootstrap:
   steps:
     - type: tool
       tool: fetch_profile
+    - type: user_context          # after fetch_profile -> campaign wins
+      keys:
+        name:
+          aliases: [contact_name, full_name, candidate_name, name]
+          targets: [campaign_name]
+          type: string
+        location:
+          aliases: [location, city, district, town]
+          targets: [campaign_location]
+          type: string
+        notes:
+          aliases: [contact_memory, notes, remarks]
+          targets: [campaign_notes]
+          type: string
+          max_length: 300
+        campaign_id:
+          aliases: [campaign_id]
+          targets: [campaign_id]
+          type: string
+      empty_values: ["", "-", "NA", "N/A", "Not Available", "null", "None"]
+      protected_targets: [has_age, fetch_error, profile_item_id, acting_as_user_id]
 
 # Lookup tables for tool pre-dispatch (Spec E). city_canonical maps a spelling
 # to the canonical Indian-city name the upstream stores. Keys are what a
@@ -647,7 +668,7 @@ connectors:
         # "name required", `on_failure` below is spoken, and the model asks the
         # question it should have asked. A refused write beats a fabricated one.
         session_only_params:
-          name:             [name]
+          name:             [name, campaign_name, stored_name]
           gender:           [gender]
           age:              [age]
           work_experience:  [work_experience]
@@ -656,7 +677,7 @@ connectors:
           help_needed:      [help_needed]
           # A returning caller's values live under stored_*; their own words
           # this call win, which is the order profile_resolve writes them in.
-          location:         [location, stored_location]
+          location:         [location, campaign_location, stored_location]
           trade:            [trade, stored_trade]
         must_not_substitute: >
           Never invent profile fields. Each must come from the user
