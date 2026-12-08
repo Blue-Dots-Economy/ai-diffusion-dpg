@@ -240,7 +240,7 @@ class SessionBootstrap:
             for target, value in session_writes:
                 bundle.session[target] = value
         except Exception as e:                            # nothing reaches the shared lists
-            logger.error(_OP_USER_CONTEXT, extra={
+            logger.error(_OP_USER_CONTEXT, extra={  # NOSONAR(python:S8572): type only, no traceback (may carry values)
                 "operation": _OP_USER_CONTEXT, "status": "failure",
                 "error": type(e).__name__, "latency_ms": int((time.monotonic() - t0) * 1000)})
             _count_user_context(["error"])
@@ -382,7 +382,7 @@ class SessionBootstrap:
             for key, value in persistent:
                 write_persistent(key, value)
         except Exception as e:
-            logger.error(_OP_PERSIST_ERROR, extra={
+            logger.error(_OP_PERSIST_ERROR, extra={  # NOSONAR(python:S8572): type only, no traceback (may carry values)
                 "operation": _OP_PERSIST, "status": "failure",
                 "scope": "persistent", "error": type(e).__name__})
 
@@ -497,7 +497,7 @@ class SessionBootstrap:
                     for key, value in persistent:
                         await write_persistent(key, value)
                 except Exception as e:
-                    logger.error(_OP_PERSIST_ERROR, extra={
+                    logger.error(_OP_PERSIST_ERROR, extra={  # NOSONAR(python:S8572): type only, no traceback (may carry values)
                         "operation": _OP_PERSIST, "status": "failure",
                         "scope": "persistent", "error": type(e).__name__})
         return self._finish(start, outcomes)
