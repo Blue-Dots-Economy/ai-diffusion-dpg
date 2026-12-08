@@ -75,7 +75,7 @@ On every chat-completions request for a call, the dialler sends:
 - Keys are whatever the dialler's campaign uses. The deployment's mapping (§6.4) decides which are accepted.
 - Sending it on every request is fine. Only the first turn of a session uses it (§6.3).
 
-**Ask of VoicERA:** put the campaign's custom variables under `metadata.user_context` on the LLM request. First, confirm whether custom variables reach the LLM request at all today. They are visible in the call details, but we have not seen them on the wire.
+**Ask of VoicERA:** put the campaign's custom variables under `metadata.user_context`. As of 8 Dec 2026, VoicERA sends `contact_name` and `location` as top-level `metadata` keys, and only when the CSV has them. The bridge reads only `metadata.user_context`, so loose top-level keys are ignored. The wrapper keeps campaign data apart from our own metadata keys (`caller_phone`, `call_id`, and any we add later), so a CSV column can never collide with them. Aniket is asking VoicERA to move the keys and to send all the campaign's custom variables, not just these two.
 
 ### 6.2 Bridge (`reach_layer/bridge`)
 
