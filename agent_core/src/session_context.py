@@ -29,7 +29,7 @@ OUTCOMES: tuple[str, ...] = (
 )
 """Metric outcome tags for ``user_context_keys_total``."""
 
-_INT_RE = re.compile(r"^[+-]?[0-9]+$")
+_INT_RE = re.compile(r"^[+-]?\d+$", re.ASCII)
 
 
 def _norm(text: str) -> str:
@@ -154,28 +154,73 @@ def _coerce(rule: _KeyRule, value: Any) -> Any:
     """
     if isinstance(value, bool):
         raise _Reject("coerce_failed")
+    coerced = None
     if rule.type == "string":
-        if isinstance(value, str):
-            return value.strip()
-        if isinstance(value, float):
-            return str(int(value)) if value.is_integer() else str(value)
-        if isinstance(value, int):
-            return str(value)
+        coerced = _coerce_string(value)
     elif rule.type == "int":
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float) and value.is_integer():
-            return int(value)
-        if isinstance(value, str):
-            text = value.strip()
-            if _INT_RE.match(text):
-                return int(text)
-    elif rule.type == "enum" and isinstance(value, str):
-        wanted = value.strip().lower()
-        for canonical in rule.values:
-            if canonical.lower() == wanted:
-                return canonical
-    raise _Reject("coerce_failed")
+        coerced = _coerce_int(value)
+    elif rule.type == "enum":
+        coerced = _coerce_enum(rule, value)
+    if coerced is None:
+        raise _Reject("coerce_failed")
+    return coerced
+
+
+def _coerce_string(value: Any) -> str | None:
+    """Coerce a non-bool value to a string, or ``None`` if unsupported.
+
+    Args:
+        value: Incoming value.
+
+    Returns:
+        The string form, or ``None`` when the type is not str, int or float.
+    """
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, float):
+        return str(int(value)) if value.is_integer() else str(value)
+    if isinstance(value, int):
+        return str(value)
+    return None
+
+
+def _coerce_int(value: Any) -> int | None:
+    """Coerce a non-bool value to an int, or ``None`` if not representable.
+
+    Args:
+        value: Incoming value.
+
+    Returns:
+        The int, or ``None`` when the value is not an int-like number or string.
+    """
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        if _INT_RE.match(text):
+            return int(text)
+    return None
+
+
+def _coerce_enum(rule: _KeyRule, value: Any) -> str | None:
+    """Match a string value case-insensitively against the rule's enum values.
+
+    Args:
+        rule: The key rule carrying the allowed values.
+        value: Incoming value.
+
+    Returns:
+        The canonical enum value, or ``None`` when there is no match.
+    """
+    if not isinstance(value, str):
+        return None
+    wanted = value.strip().lower()
+    for canonical in rule.values:
+        if canonical.lower() == wanted:
+            return canonical
+    return None
 
 
 def _validate(step: UserContextStep, rule: _KeyRule, value: Any) -> Any:
@@ -224,6 +269,47 @@ def _has_value(session: Any, target: str) -> bool:
     return not (isinstance(current, str) and not current.strip())
 
 
+def _pick_winners(
+    step: UserContextStep, incoming: dict[Any, Any], dropped: dict[str, str]
+) -> dict[str, tuple[int, str, Any]]:
+    """Validate incoming keys and choose one winning alias per canonical key.
+
+    Args:
+        step: Runtime step.
+        incoming: The flat ``user_context`` object.
+        dropped: Mutated in place: normalised key to drop reason (never a value).
+
+    Returns:
+        Map of canonical key to ``(alias position, incoming key, coerced value)``.
+    """
+    winners: dict[str, tuple[int, str, Any]] = {}
+    for raw_key, raw_value in incoming.items():
+        if not isinstance(raw_key, str):
+            continue
+        key = _norm(raw_key)
+        hit = step.alias_index.get(key)
+        if hit is None:
+            dropped[key] = "unmapped"
+            continue
+        rule, pos = hit
+        try:
+            value = _validate(step, rule, raw_value)
+        except _Reject as rej:
+            dropped[key] = str(rej)
+            continue
+        current = winners.get(rule.canonical)
+        if current is None:
+            winners[rule.canonical] = (pos, key, value)
+        elif pos == current[0]:
+            continue  # same normalised key sent twice: keep the first, no collision entry
+        elif pos < current[0]:
+            dropped[current[1]] = "duplicate"
+            winners[rule.canonical] = (pos, key, value)
+        else:
+            dropped[key] = "duplicate"
+    return winners
+
+
 def apply_user_context(step: UserContextStep, incoming: Any, session: Any) -> UserContextOutcome:
     """Map ``metadata.user_context`` onto memory writes.
 
@@ -244,33 +330,7 @@ def apply_user_context(step: UserContextStep, incoming: Any, session: Any) -> Us
         return UserContextOutcome()
     try:
         dropped: dict[str, str] = {}
-        # canonical -> (alias position, incoming key, coerced value)
-        winners: dict[str, tuple[int, str, Any]] = {}
-        for raw_key, raw_value in incoming.items():
-            if not isinstance(raw_key, str):
-                continue
-            key = _norm(raw_key)
-            hit = step.alias_index.get(key)
-            if hit is None:
-                dropped[key] = "unmapped"
-                continue
-            rule, pos = hit
-            try:
-                value = _validate(step, rule, raw_value)
-            except _Reject as rej:
-                dropped[key] = str(rej)
-                continue
-            current = winners.get(rule.canonical)
-            if current is None:
-                winners[rule.canonical] = (pos, key, value)
-            elif pos == current[0]:
-                continue  # same normalised key sent twice: keep the first, no collision entry
-            elif pos < current[0]:
-                dropped[current[1]] = "duplicate"
-                winners[rule.canonical] = (pos, key, value)
-            else:
-                dropped[key] = "duplicate"
-
+        winners = _pick_winners(step, incoming, dropped)
         outcome = UserContextOutcome(dropped=dropped)
         for rule in step.rules:
             won = winners.get(rule.canonical)

@@ -33,6 +33,10 @@ logger = logging.getLogger(__name__)
 _LOG_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+$", re.ASCII)
 _MAX_LOGGED_DROPPED = 32
 _MAX_LOGGED_KEY_LENGTH = 64
+_OP_USER_CONTEXT = "session_bootstrap.user_context"
+_OP_RUN = "session_bootstrap.run"
+_OP_PERSIST = "session_bootstrap.persist"
+_OP_PERSIST_ERROR = "session_bootstrap.persist_error"
 
 
 def _dropped_log_fields(dropped: dict[str, str]) -> dict[str, Any]:
@@ -219,14 +223,14 @@ class SessionBootstrap:
         """
         t0 = time.monotonic()
         if not isinstance(user_context, dict) or not user_context:
-            logger.info("session_bootstrap.user_context", extra={
-                "operation": "session_bootstrap.user_context", "status": "skipped",
+            logger.info(_OP_USER_CONTEXT, extra={
+                "operation": _OP_USER_CONTEXT, "status": "skipped",
                 "latency_ms": int((time.monotonic() - t0) * 1000)})
             return "skipped"
         outcome = apply_user_context(step, user_context, bundle.session)
         if outcome.error is not None:
-            logger.error("session_bootstrap.user_context", extra={
-                "operation": "session_bootstrap.user_context", "status": "failure",
+            logger.error(_OP_USER_CONTEXT, extra={
+                "operation": _OP_USER_CONTEXT, "status": "failure",
                 "error": outcome.error, "latency_ms": int((time.monotonic() - t0) * 1000)})
             _count_user_context(["error"])
             return "failed"
@@ -236,16 +240,16 @@ class SessionBootstrap:
             for target, value in session_writes:
                 bundle.session[target] = value
         except Exception as e:                            # nothing reaches the shared lists
-            logger.error("session_bootstrap.user_context", extra={
-                "operation": "session_bootstrap.user_context", "status": "failure",
+            logger.error(_OP_USER_CONTEXT, extra={  # NOSONAR(python:S8572): type only, no traceback (may carry values)
+                "operation": _OP_USER_CONTEXT, "status": "failure",
                 "error": type(e).__name__, "latency_ms": int((time.monotonic() - t0) * 1000)})
             _count_user_context(["error"])
             return "failed"
         writes.extend(session_writes)
         persistent.extend(persistent_writes)
         overridden = set(outcome.overridden)
-        logger.info("session_bootstrap.user_context", extra={
-            "operation": "session_bootstrap.user_context", "status": "success",
+        logger.info(_OP_USER_CONTEXT, extra={
+            "operation": _OP_USER_CONTEXT, "status": "success",
             "applied": list(outcome.applied), "overridden": list(outcome.overridden),
             **_dropped_log_fields(outcome.dropped),
             "latency_ms": int((time.monotonic() - t0) * 1000)})
@@ -259,13 +263,13 @@ class SessionBootstrap:
         if self.needed(bundle):
             return None
         logger.debug("session_bootstrap.already_done", extra={
-            "operation": "session_bootstrap.run", "status": "skipped"})
+            "operation": _OP_RUN, "status": "skipped"})
         return BootstrapReport(outcomes={}, latency_ms=0)
 
     @staticmethod
     def _warn_no_persistent_writer(persistent: list) -> None:
         logger.warning("session_bootstrap.persistent_skipped", extra={
-            "operation": "session_bootstrap.persist", "status": "skipped",
+            "operation": _OP_PERSIST, "status": "skipped",
             "reason": "no_write_persistent", "targets": [k for k, _ in persistent]})
 
     def _finish(self, start: float, outcomes: dict) -> BootstrapReport:
@@ -275,7 +279,7 @@ class SessionBootstrap:
         logger.info("  [STEP 1b] Session bootstrap  %s  tools=%s  outcomes=%s  latency=%dms",
                     mark, [_label(s) for s in self._steps], outcomes, latency)
         logger.info("session_bootstrap.turn", extra={
-            "operation": "session_bootstrap.run", "status": "success" if all_ok else "failure", "latency_ms": latency})
+            "operation": _OP_RUN, "status": "success" if all_ok else "failure", "latency_ms": latency})
         return BootstrapReport(outcomes=outcomes, latency_ms=latency)
 
     def run_sync(self, bundle, *, execute: Callable[[ToolCall], ToolResult],
@@ -305,7 +309,7 @@ class SessionBootstrap:
             write_session(LATCH, True)
         except Exception as e:
             logger.error("session_bootstrap.latch_error", extra={
-                "operation": "session_bootstrap.run", "status": "failure", "error": type(e).__name__})
+                "operation": _OP_RUN, "status": "failure", "error": type(e).__name__})
         cache = TurnToolCache(self._policies, [], bundle.session)
         writes: list = []
         persistent: list = []
@@ -316,17 +320,8 @@ class SessionBootstrap:
                 continue
             t0 = time.monotonic()
             try:
-                if t0 >= deadline:
-                    outcomes[step.tool] = "timeout"
-                elif step.requires_consent and not check_consent(step.tool):
-                    outcomes[step.tool] = "skipped_consent"
-                else:
-                    call = self._call(i, step)
-                    result = execute(call)
-                    if time.monotonic() > deadline:
-                        outcomes[step.tool] = "timeout"      # late: discarded, never written
-                    else:
-                        outcomes[step.tool] = self._apply(bundle, cache, call, result, writes)
+                outcomes[step.tool] = self._run_tool_step_sync(
+                    i, step, t0, deadline, bundle, cache, writes, execute, check_consent)
             except Exception as e:
                 logger.error("session_bootstrap.step_error", extra={
                     "operation": "session_bootstrap.step", "status": "failure",
@@ -337,6 +332,36 @@ class SessionBootstrap:
         self._persist_persistent_sync(persistent, write_persistent)
         return self._finish(start, outcomes)
 
+    def _run_tool_step_sync(self, i, step, t0, deadline, bundle, cache, writes,
+                            execute, check_consent) -> str:
+        """Run one tool step on the sync path and return its outcome label.
+
+        May raise; the caller logs and maps any exception to ``"failed"``.
+
+        Args:
+            i: Step index in config order.
+            step: The tool step.
+            t0: Monotonic time the step started.
+            deadline: Monotonic deadline for the whole bootstrap.
+            bundle: This turn's context bundle; mutated in place.
+            cache: Per-turn tool-result cache.
+            writes: Session ``(key, value)`` writes, extended in place.
+            execute: Runs one tool call.
+            check_consent: Consent check for ``requires_consent`` steps.
+
+        Returns:
+            ``"timeout"``, ``"skipped_consent"`` or the ``_apply`` outcome.
+        """
+        if t0 >= deadline:
+            return "timeout"
+        if step.requires_consent and not check_consent(step.tool):
+            return "skipped_consent"
+        call = self._call(i, step)
+        result = execute(call)
+        if time.monotonic() > deadline:
+            return "timeout"                                 # late: discarded, never written
+        return self._apply(bundle, cache, call, result, writes)
+
     def _persist_sync(self, cache, writes, write_session, apply_tool_results) -> None:
         try:
             for key, value in writes:
@@ -344,8 +369,8 @@ class SessionBootstrap:
             if cache.has_pending():
                 apply_tool_results(cache.drain_batch())
         except Exception as e:
-            logger.error("session_bootstrap.persist_error", extra={
-                "operation": "session_bootstrap.persist", "status": "failure", "error": type(e).__name__})
+            logger.error(_OP_PERSIST_ERROR, extra={
+                "operation": _OP_PERSIST, "status": "failure", "error": type(e).__name__})
 
     def _persist_persistent_sync(self, persistent: list, write_persistent) -> None:
         if not persistent:
@@ -357,8 +382,8 @@ class SessionBootstrap:
             for key, value in persistent:
                 write_persistent(key, value)
         except Exception as e:
-            logger.error("session_bootstrap.persist_error", extra={
-                "operation": "session_bootstrap.persist", "status": "failure",
+            logger.error(_OP_PERSIST_ERROR, extra={  # NOSONAR(python:S8572): type only, no traceback (may carry values)
+                "operation": _OP_PERSIST, "status": "failure",
                 "scope": "persistent", "error": type(e).__name__})
 
     async def run_async(self, bundle, *, execute: Callable[[ToolCall], Awaitable[ToolResult]],
@@ -393,7 +418,7 @@ class SessionBootstrap:
             await write_session(LATCH, True)
         except Exception as e:
             logger.error("session_bootstrap.latch_error", extra={
-                "operation": "session_bootstrap.run", "status": "failure", "error": type(e).__name__})
+                "operation": _OP_RUN, "status": "failure", "error": type(e).__name__})
         cache = TurnToolCache(self._policies, [], bundle.session)
         writes: list = []
         persistent: list = []
@@ -422,7 +447,7 @@ class SessionBootstrap:
                 done, pending = await asyncio.wait(tasks.values(), timeout=self._timeout_s)
             except Exception as e:
                 logger.error("session_bootstrap.wait_error", extra={
-                    "operation": "session_bootstrap.run", "status": "failure", "error": type(e).__name__})
+                    "operation": _OP_RUN, "status": "failure", "error": type(e).__name__})
                 done, pending = set(), set(tasks.values())
         pending_ids = {id(t) for t in pending}
         for t in pending:
@@ -462,8 +487,8 @@ class SessionBootstrap:
             if cache.has_pending():
                 await apply_tool_results(cache.drain_batch())
         except Exception as e:
-            logger.error("session_bootstrap.persist_error", extra={
-                "operation": "session_bootstrap.persist", "status": "failure", "error": type(e).__name__})
+            logger.error(_OP_PERSIST_ERROR, extra={
+                "operation": _OP_PERSIST, "status": "failure", "error": type(e).__name__})
         if persistent:
             if write_persistent is None:
                 self._warn_no_persistent_writer(persistent)
@@ -472,7 +497,7 @@ class SessionBootstrap:
                     for key, value in persistent:
                         await write_persistent(key, value)
                 except Exception as e:
-                    logger.error("session_bootstrap.persist_error", extra={
-                        "operation": "session_bootstrap.persist", "status": "failure",
+                    logger.error(_OP_PERSIST_ERROR, extra={  # NOSONAR(python:S8572): type only, no traceback (may carry values)
+                        "operation": _OP_PERSIST, "status": "failure",
                         "scope": "persistent", "error": type(e).__name__})
         return self._finish(start, outcomes)

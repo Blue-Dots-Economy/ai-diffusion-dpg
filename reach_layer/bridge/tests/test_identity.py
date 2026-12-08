@@ -119,13 +119,15 @@ def test_user_context_keeps_scalars_drops_others():
 def test_user_context_bad_key_and_oversize_value_dropped():
     kept, dropped = extract_user_context(
         {"metadata": {"user_context": {"bad key": "x", "v": "a" * 513}}}, L)
-    assert kept == {} and sorted(dropped) == ["bad key", "v"]
+    assert kept == {}
+    assert sorted(dropped) == ["bad key", "v"]
 
 
 def test_user_context_key_cap():
     uc = {f"k{i}": "x" for i in range(40)}
     kept, dropped = extract_user_context({"metadata": {"user_context": uc}}, L)
-    assert len(kept) == 32 and len(dropped) == 8
+    assert len(kept) == 32
+    assert len(dropped) == 8
 
 
 def test_user_context_non_dict_body_or_metadata_is_empty():
