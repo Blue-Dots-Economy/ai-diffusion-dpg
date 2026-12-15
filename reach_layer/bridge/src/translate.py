@@ -14,7 +14,13 @@ import uuid
 from collections import OrderedDict
 from typing import Any, Optional
 
-from src.identity import IdentityError, extract_caller_phone
+from src.identity import (
+    IdentityError,
+    UserContextLimits,
+    dropped_keys_log_fields,
+    extract_caller_phone,
+    extract_user_context,
+)
 from src.openai_models import (
     ZERO_USAGE,
     build_chunk,
@@ -149,27 +155,18 @@ def session_id_for(
     return session, is_new
 
 
-def to_turn_request(body: dict, *, channel: str) -> dict[str, Any]:
-    """Translate an OpenAI request body into an Agent Core turn request.
-
-    The client sends only the caller's newest utterance (spec 11.1), but the
-    last ``user``-role message is taken rather than ``messages[0]`` so a client
-    that sends more than agreed still works.
-
-    ``session_id`` is the phone number (spec 11.3): it identifies the person,
-    and a caller who rings back inside the session TTL resumes where they left
-    off rather than starting again.
+def _validated_user_text(body: Any) -> str:
+    """Validate the request envelope and return the caller's newest utterance.
 
     Args:
         body: Parsed chat-completions request body.
-        channel: Channel name to declare to Agent Core. Must exist in the
-            domain's ``channels`` config or Agent Core rejects the turn.
 
     Returns:
-        A ``ProcessTurnRequest`` payload.
+        The stripped text of the last ``user``-role message.
 
     Raises:
-        RequestError: On any malformed or unsupported field.
+        RequestError: On a non-object body, missing ``model``, ``n`` other
+            than 1, missing messages, or no non-empty user message.
     """
     if not isinstance(body, dict):
         raise RequestError(
@@ -204,6 +201,39 @@ def to_turn_request(body: dict, *, channel: str) -> dict[str, Any]:
             "'messages' must contain a user message with non-empty content.",
             param="messages",
         )
+    return user_text
+
+
+def to_turn_request(
+    body: dict,
+    *,
+    channel: str,
+    user_context_limits: UserContextLimits = UserContextLimits(),
+) -> dict[str, Any]:
+    """Translate an OpenAI request body into an Agent Core turn request.
+
+    The client sends only the caller's newest utterance (spec 11.1), but the
+    last ``user``-role message is taken rather than ``messages[0]`` so a client
+    that sends more than agreed still works.
+
+    ``session_id`` is the phone number (spec 11.3): it identifies the person,
+    and a caller who rings back inside the session TTL resumes where they left
+    off rather than starting again.
+
+    Args:
+        body: Parsed chat-completions request body.
+        channel: Channel name to declare to Agent Core. Must exist in the
+            domain's ``channels`` config or Agent Core rejects the turn.
+        user_context_limits: Caps applied to ``metadata.user_context``.
+
+    Returns:
+        A ``ProcessTurnRequest`` payload. Carries
+        ``metadata.user_context`` only when the client sent usable entries.
+
+    Raises:
+        RequestError: On any malformed or unsupported field.
+    """
+    user_text = _validated_user_text(body)
 
     try:
         phone = extract_caller_phone(body)
@@ -211,7 +241,15 @@ def to_turn_request(body: dict, *, channel: str) -> dict[str, Any]:
         raise RequestError(str(exc), param=exc.param) from exc
 
     _session, _is_new_call = session_id_for(body, phone)
-    return {
+    user_context, dropped = extract_user_context(body, user_context_limits)
+    if _is_new_call and (user_context or dropped):
+        # Key names only: values are caller data and must not reach logs.
+        logger.info(
+            "bridge.user_context",
+            extra={"operation": "bridge.user_context", "status": "success",
+                   "keys": sorted(user_context), **dropped_keys_log_fields(dropped)},
+        )
+    turn: dict[str, Any] = {
         # One session per CALL; the phone stays as the identity in user_id,
         # which is what persistent profile state is keyed on.
         "session_id": _session,
@@ -225,6 +263,9 @@ def to_turn_request(body: dict, *, channel: str) -> dict[str, Any]:
         "channel": channel,
         "timestamp_ms": int(time.time() * 1000),
     }
+    if user_context:
+        turn["metadata"] = {"user_context": user_context}
+    return turn
 
 
 def offered_hangup_tool(body: dict, name: str) -> Optional[str]:

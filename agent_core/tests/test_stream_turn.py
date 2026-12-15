@@ -2065,3 +2065,62 @@ class TestStreamModelCallsIgnoreTrustConsent:
         agent = await self._run([[self._apply(1)], [self._apply(2)]])
         assert agent._async_gateway.execute.await_count == 2
         agent._async_trust.check_consent.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# metadata.user_context → session bootstrap (session-user-context spec §6) — stream path
+# ---------------------------------------------------------------------------
+
+_UC_STEP = {"type": "user_context",
+            "keys": {"name": {"aliases": ["contact_name", "name"], "targets": ["campaign_name"]}},
+            "empty_values": ["", "-", "NA", "N/A", "Not Available", "null", "None"]}
+
+
+def _uc_stream_agent(steps):
+    from src.tool_results import ToolResultPolicies
+
+    config = {"connectors": _BOOT_CONFIG["connectors"],
+              "session_bootstrap": {"timeout_ms": 1500, "steps": steps}}
+    agent, order = _boot_stream_agent()
+    agent._tool_policies = ToolResultPolicies.from_config(config)
+    agent._bootstrap = SessionBootstrap.from_config(config, agent._tool_policies)
+    return agent, order
+
+
+def _async_writes(agent, scope, key):
+    return [c.args[4] for c in agent._async_memory.write.await_args_list
+            if c.args[2] == scope and c.args[3] == key]
+
+
+class TestStreamUserContext:
+
+    @pytest.mark.asyncio
+    async def test_stream_first_turn_applies_user_context(self):
+        agent, _order = _uc_stream_agent([{"type": "tool", "tool": "fetch_profile"}, _UC_STEP])
+        await _collect_events(agent, _make_turn_input(metadata={"user_context": {"contact_name": "Ravi"}}))
+        assert _async_writes(agent, "session", "campaign_name") == ["Ravi"]
+
+        await _collect_events(agent, _make_turn_input(metadata={"user_context": {"contact_name": "Suresh"}}))
+        assert _async_writes(agent, "session", "campaign_name") == ["Ravi"]
+
+    @pytest.mark.asyncio
+    async def test_stream_metadata_json_string_applies_user_context(self):
+        agent, _order = _uc_stream_agent([_UC_STEP])
+        await _collect_events(agent, _make_turn_input(metadata='{"user_context": {"contact_name": "Ravi"}}'))
+        assert _async_writes(agent, "session", "campaign_name") == ["Ravi"]
+
+    @pytest.mark.asyncio
+    async def test_stream_user_context_only_without_gateway(self):
+        agent, _order = _uc_stream_agent([_UC_STEP])
+        agent._async_gateway = None
+        await _collect_events(agent, _make_turn_input(metadata={"user_context": {"contact_name": "Ravi"}}))
+        assert _async_writes(agent, "session", "campaign_name") == ["Ravi"]
+        assert _async_writes(agent, "session", LATCH) == [True]
+
+    @pytest.mark.asyncio
+    async def test_stream_user_context_persistent_scope(self):
+        step = {**_UC_STEP, "keys": {"lang": {"aliases": ["lang"], "targets": ["preferred_language"],
+                                              "scope": "persistent"}}}
+        agent, _order = _uc_stream_agent([step])
+        await _collect_events(agent, _make_turn_input(metadata={"user_context": {"lang": "kn"}}))
+        assert _async_writes(agent, "persistent", "preferred_language") == ["kn"]

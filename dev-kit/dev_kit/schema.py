@@ -1591,6 +1591,16 @@ class BridgeServerConfig(BaseModel):
     port: int = Field(default=8008, description="Port the bridge server binds to")
 
 
+class BridgeUserContextConfig(BaseModel):
+    """Caps on ``metadata.user_context`` forwarded by the bridge.
+
+    Mirrors runtime ``reach_layer/base/schema/config.py:BridgeUserContextConfig``.
+    """
+    max_keys: int = Field(default=32, gt=0, description="Most user_context entries kept")
+    max_key_length: int = Field(default=64, gt=0, description="Longest accepted key, in characters")
+    max_value_length: int = Field(default=512, gt=0, description="Longest accepted string value, in characters")
+
+
 class BridgeChannelConfig(BaseModel):
     """Configuration for the bridge (OpenAI chat-completions) channel adapter.
 
@@ -1605,6 +1615,7 @@ class BridgeChannelConfig(BaseModel):
     hangup_tool_name: str = Field(default="", description="Client-offered tool called on session end so the client hangs up; empty disables")
     tool_status_phrases: dict[str, str] = Field(default_factory=dict, description="Tool name -> line spoken while that tool runs (one per turn, before the reply)")
     timeout_s: float = Field(default=60.0, description="Upstream Agent Core request timeout in seconds")
+    user_context: BridgeUserContextConfig = Field(default_factory=BridgeUserContextConfig, description="Caps on metadata.user_context forwarded to Agent Core")
 
 
 class ChannelsConfig(BaseModel):

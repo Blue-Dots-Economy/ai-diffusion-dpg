@@ -20,6 +20,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from src.agent_core_client import AgentCoreClient, AgentCoreError
+from src.identity import UserContextLimits
 from src.openai_models import build_completion, build_error, new_completion_id
 from src.translate import (
     SSE_DONE,
@@ -61,7 +62,8 @@ def create_app(config: dict) -> FastAPI:
         config: Requires ``agent_core_url``. Optional ``channel`` (default
             ``"bridge"``), ``terminal_word`` (default ``""``), ``timeout_s``
             (default ``60.0``), ``hangup_tool_name`` (default ``""``, which
-            disables hanging up), ``tool_status_phrases`` (default ``{}``).
+            disables hanging up), ``tool_status_phrases`` (default ``{}``), ``user_context`` (limits dict:
+            ``max_keys``, ``max_key_length``, ``max_value_length``).
 
     Returns:
         A configured FastAPI app serving ``POST /v1/chat/completions`` and
@@ -73,6 +75,7 @@ def create_app(config: dict) -> FastAPI:
     terminal_word = config.get("terminal_word", "")
     hangup_tool_name = config.get("hangup_tool_name", "")
     tool_status_phrases = dict(config.get("tool_status_phrases") or {})
+    user_context_limits = UserContextLimits(**(config.get("user_context") or {}))
     client = AgentCoreClient(
         config["agent_core_url"], timeout_s=config.get("timeout_s", 60.0)
     )
@@ -168,7 +171,9 @@ def create_app(config: dict) -> FastAPI:
                 new_completion_id(), int(time.time()), model, ""))
 
         try:
-            turn = to_turn_request(body, channel=channel)
+            turn = to_turn_request(
+                body, channel=channel, user_context_limits=user_context_limits
+            )
         except RequestError as exc:
             logger.info(
                 "bridge.request_rejected",

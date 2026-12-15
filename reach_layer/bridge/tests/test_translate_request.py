@@ -250,3 +250,49 @@ def test_a_continuing_turn_does_not_ask_for_a_clean_start():
     to_turn_request(body, channel="bridge")          # turn 1 of the call
     out = to_turn_request(body, channel="bridge")    # turn 2
     assert out["fresh"] is False
+
+
+def test_turn_request_carries_user_context():
+    body = _body()
+    body["metadata"]["user_context"] = {"location": "Dharwad"}
+    turn = to_turn_request(body, channel="bridge")
+    assert turn["metadata"] == {"user_context": {"location": "Dharwad"}}
+
+
+def test_turn_request_omits_empty_user_context():
+    turn = to_turn_request(_body(), channel="bridge")
+    assert "metadata" not in turn
+
+
+def test_user_context_log_has_no_values(caplog):
+    body = _body()
+    body["metadata"]["call_id"] = "call-uc-log-1"
+    body["metadata"]["user_context"] = {"location": "Dharwad"}
+    with caplog.at_level("INFO"):
+        to_turn_request(body, channel="bridge")
+        to_turn_request(body, channel="bridge")
+    records = [r for r in caplog.records if r.getMessage() == "bridge.user_context"]
+    assert len(records) == 1
+    assert records[0].keys == ["location"]
+    assert "Dharwad" not in str(records[0].__dict__)
+    assert "Dharwad" not in caplog.text
+
+
+def test_user_context_dropped_log_is_bounded(caplog):
+    """Dropped names: <=32 logged, each <=64 chars; pattern-failing keys are counted only."""
+    body = _body()
+    body["metadata"]["call_id"] = "call-uc-log-bounded"
+    uc = {f"k{i:03d}_" + "y" * 200: "v" for i in range(50)}   # too long -> dropped
+    uc.update({"bad key!": "v", "€uro": "v"})                   # fail the key pattern
+    body["metadata"]["user_context"] = uc
+    with caplog.at_level("INFO"):
+        to_turn_request(body, channel="bridge")
+    record = next(r for r in caplog.records if r.getMessage() == "bridge.user_context")
+    assert record.dropped_count == 52
+    assert record.dropped_invalid_key_count == 2
+    assert len(record.dropped) == 32
+    assert all(len(n) <= 64 for n in record.dropped)
+    text = repr(record.__dict__)
+    assert "bad key" not in text
+    assert "uro" not in text
+    assert "y" * 65 not in text

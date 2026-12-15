@@ -662,3 +662,36 @@ def test_blue_dots_merged_config_passes_predispatch_rules():
     blocks = _empty_blocks()
     blocks["agent_core"] = cfg
     assert _pd_errs(blocks) == []
+
+
+# -- user_context bootstrap step (agent_core <-> memory_layer) ----------------
+
+def _uc_errs(key):
+    ac = {"connectors": {"read": [], "write": []},
+          "session_bootstrap": {"steps": [{"type": "user_context", "keys": {"k": key}}]}}
+    ml = {"state": {"session": {"schema": {"city": {"type": "string"}, "age": {"type": "int"}}},
+                    "persistent": {"graph": {"subnodes": {"UserProfile": {"declared_fields": ["name"]}}}}}}
+    return [e for e in validate_cross_block({"agent_core": ac, "memory_layer": ml}, [])
+            if "session_bootstrap" in e]
+
+
+def test_user_context_valid_targets_have_no_errors():
+    assert _uc_errs({"aliases": ["c"], "targets": ["city"]}) == []
+    assert _uc_errs({"aliases": ["a"], "targets": ["age"], "type": "int"}) == []
+    assert _uc_errs({"aliases": ["c"], "targets": ["city"], "type": "enum", "values": ["x"]}) == []
+    assert _uc_errs({"aliases": ["n"], "targets": ["name"], "scope": "persistent"}) == []
+
+
+def test_user_context_undeclared_session_target():
+    errs = _uc_errs({"aliases": ["c"], "targets": ["ghost"]})
+    assert any("is not a declared session field" in e for e in errs)
+
+
+def test_user_context_type_mismatch():
+    errs = _uc_errs({"aliases": ["c"], "targets": ["city"], "type": "int"})
+    assert any("type" in e for e in errs)
+
+
+def test_user_context_undeclared_persistent_target():
+    errs = _uc_errs({"aliases": ["c"], "targets": ["ghost"], "scope": "persistent"})
+    assert any("declared_fields" in e for e in errs)

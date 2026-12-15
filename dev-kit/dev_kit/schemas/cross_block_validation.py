@@ -195,8 +195,31 @@ def _session_bootstrap_rules(ac: dict, ml: dict) -> list[str]:
         if f not in schema:
             errors.append(f"agent.prompt_session_fields: '{f}' is not a declared session field")
     read = {c.get("name") for c in ((ac.get("connectors") or {}).get("read") or []) if isinstance(c, dict)}
+    declared = (((((ml.get("state") or {}).get("persistent") or {}).get("graph") or {})
+                 .get("subnodes") or {}).get("UserProfile") or {}).get("declared_fields") or []
+    # Step type -> session schema types it may write into.
+    compatible = {"string": {"string"}, "int": {"int"}, "enum": {"enum", "string"}}
     for i, s in enumerate(((ac.get("session_bootstrap") or {}).get("steps")) or []):
-        tool = (s or {}).get("tool") if isinstance(s, dict) else None
+        if not isinstance(s, dict):
+            continue
+        if s.get("type") == "user_context":
+            for kname, k in (s.get("keys") or {}).items():
+                k = k if isinstance(k, dict) else {}
+                ktype = k.get("type") or "string"
+                for t in k.get("targets") or []:
+                    where = f"session_bootstrap.steps[{i}].keys.{kname}"
+                    if k.get("scope") == "persistent":
+                        if t not in declared:
+                            errors.append(f"{where}: '{t}' is not in UserProfile.declared_fields")
+                    elif t not in schema:
+                        errors.append(f"{where}: '{t}' is not a declared session field")
+                    else:
+                        stype = (schema[t] or {}).get("type") if isinstance(schema[t], dict) else None
+                        if stype not in compatible.get(ktype, set()):
+                            errors.append(f"{where}: step type '{ktype}' does not match session "
+                                          f"field '{t}' type '{stype}'")
+            continue
+        tool = s.get("tool")
         if tool not in read:
             errors.append(f"session_bootstrap.steps[{i}]: '{tool}' is not a read connector")
     return errors

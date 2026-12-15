@@ -10,7 +10,12 @@ from __future__ import annotations
 
 import pytest
 
-from src.identity import IdentityError, extract_caller_phone
+from src.identity import (
+    IdentityError,
+    UserContextLimits,
+    extract_caller_phone,
+    extract_user_context,
+)
 
 
 def test_extracts_phone_from_metadata():
@@ -88,3 +93,43 @@ def test_devanagari_numerals_rejected():
     with pytest.raises(IdentityError) as exc:
         extract_caller_phone({"metadata": {"caller_phone": devanagari_phone}})
     assert exc.value.param == "metadata.caller_phone"
+
+
+# -- user_context ------------------------------------------------------------
+
+L = UserContextLimits()
+
+
+def test_user_context_absent_is_empty():
+    assert extract_user_context({"metadata": {}}, L) == ({}, [])
+
+
+def test_user_context_not_object_is_empty():
+    assert extract_user_context({"metadata": {"user_context": "x"}}, L) == ({}, [])
+
+
+def test_user_context_keeps_scalars_drops_others():
+    kept, dropped = extract_user_context({"metadata": {"user_context": {
+        "contact_name": "Ravi", "age": 25, "ok": True, "n": None,
+        "l": [1], "o": {"a": 1}}}}, L)
+    assert kept == {"contact_name": "Ravi", "age": 25, "ok": True}
+    assert sorted(dropped) == ["l", "n", "o"]
+
+
+def test_user_context_bad_key_and_oversize_value_dropped():
+    kept, dropped = extract_user_context(
+        {"metadata": {"user_context": {"bad key": "x", "v": "a" * 513}}}, L)
+    assert kept == {}
+    assert sorted(dropped) == ["bad key", "v"]
+
+
+def test_user_context_key_cap():
+    uc = {f"k{i}": "x" for i in range(40)}
+    kept, dropped = extract_user_context({"metadata": {"user_context": uc}}, L)
+    assert len(kept) == 32
+    assert len(dropped) == 8
+
+
+def test_user_context_non_dict_body_or_metadata_is_empty():
+    assert extract_user_context({"metadata": "x"}, L) == ({}, [])
+    assert extract_user_context({}, L) == ({}, [])

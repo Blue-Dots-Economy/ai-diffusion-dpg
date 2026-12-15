@@ -386,6 +386,16 @@ class BridgeServerConfig(BaseModel):
     port: int = Field(default=8008, gt=0, lt=65536)
 
 
+class BridgeUserContextConfig(BaseModel):
+    """Caps on ``metadata.user_context`` forwarded by the bridge."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_keys: int = Field(default=32, gt=0)
+    max_key_length: int = Field(default=64, gt=0)
+    max_value_length: int = Field(default=512, gt=0)
+
+
 class BridgeChannelConfig(BaseModel):
     """Bridge channel service config.
 
@@ -409,6 +419,9 @@ class BridgeChannelConfig(BaseModel):
     # say nothing.
     tool_status_phrases: dict[str, str] = Field(default_factory=dict)
     timeout_s: float = Field(default=60.0, gt=0)
+    user_context: BridgeUserContextConfig = Field(
+        default_factory=BridgeUserContextConfig
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -255,3 +255,18 @@ def test_bridge_channel_rejects_non_string_status_phrase():
     from dev_kit.schemas.domain.reach_layer import BridgeChannelSection
     with pytest.raises(ValidationError):
         BridgeChannelSection(tool_status_phrases={"fetch_jobs": ["not", "a", "string"]})
+
+
+def test_bridge_user_context_defaults_validate():
+    from dev_kit.schemas.domain.reach_layer import BridgeChannelSection
+    s = BridgeChannelSection(user_context={})
+    assert s.user_context.max_keys is None
+    s = BridgeChannelSection(
+        user_context={"max_keys": 32, "max_key_length": 64, "max_value_length": 512})
+    assert s.user_context.max_value_length == 512
+
+
+def test_bridge_user_context_rejects_zero_max_keys():
+    from dev_kit.schemas.domain.reach_layer import BridgeChannelSection
+    with pytest.raises(ValidationError):
+        BridgeChannelSection(user_context={"max_keys": 0})
