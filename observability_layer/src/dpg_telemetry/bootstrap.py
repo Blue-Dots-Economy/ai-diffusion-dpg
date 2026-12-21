@@ -76,10 +76,11 @@ def init_otel(service_name: str, config: dict) -> None:
 
             # LoggerProvider — bridges Python logging → OTLP → Loki
             try:
-                from opentelemetry._logs import set_logger_provider
-                from opentelemetry.exporter.otlp.proto.grpc._log_exporter import OTLPLogExporter
-                from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-                from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+                from opentelemetry.exporter.otlp.proto.grpc.log_exporter import OTLPLogExporter
+                from opentelemetry.instrumentation.logging.handler import LoggingHandler
+                from opentelemetry.logs import set_logger_provider
+                from opentelemetry.sdk.logs import LoggerProvider
+                from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
 
                 logger_provider = LoggerProvider(resource=resource)
                 logger_provider.add_log_record_processor(
@@ -98,9 +99,10 @@ def init_otel(service_name: str, config: dict) -> None:
                 logging.getLogger().addHandler(otel_handler)
             except Exception as log_err:
                 # Log export is best-effort; trace + metrics are more critical.
-                logging.getLogger(__name__).debug(
+                logging.getLogger(__name__).warning(
                     "dpg_telemetry.log_provider_skipped",
-                    extra={"error": str(log_err)},
+                    extra={"operation": "dpg_telemetry.init_otel", "status": "skipped",
+                           "error": f"{type(log_err).__name__}: {log_err}"},
                 )
 
             configure_propagator()
