@@ -866,6 +866,9 @@ class SubAgent(BaseModel):
     fixed_opening_when_told: bool = False
     # Speak it on every entry to the phase, not only the first.
     fixed_opening_on_entry: bool = False
+    # Session fields that, when any has a value, hand the turn to the model
+    # instead (e.g. a campaign value the fixed line cannot say well).
+    fixed_opening_skip_if: list[str] = Field(default_factory=list)
     routing: list[RoutingRule] = Field(default_factory=list)
     pending: list[PendingQuestionConfig] = Field(default_factory=list)
     predispatch: list[PredispatchRule] = Field(default_factory=list)

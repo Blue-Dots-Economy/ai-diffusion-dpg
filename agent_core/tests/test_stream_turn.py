@@ -798,6 +798,39 @@ class TestFixedOpening:
         assert "I found your details" not in spoken
 
     @pytest.mark.asyncio
+    async def test_skip_if_field_set_hands_the_turn_to_the_model(self):
+        """A campaign town on file means the model offers it; the fixed line steps aside."""
+        agent = self._agent({"stored_trade": "Welder", "stored_location": "Bengaluru",
+                             "campaign_location": "Dharwad"})
+        for sa in agent._workflow.subagents.values():
+            sa.fixed_opening_skip_if = ["campaign_location"]
+
+        async def mock_stream(*a, **k):
+            yield "Welder jobs in Dharwad?"
+
+        agent._llm.stream = mock_stream
+        events = await _collect_events(agent, _make_turn_input())
+        spoken = " ".join(e.text for e in events if isinstance(e, SentenceEvent))
+        assert "Dharwad" in spoken
+        assert "I found your details" not in spoken
+
+    @pytest.mark.asyncio
+    async def test_skip_if_field_empty_keeps_the_fixed_line(self):
+        agent = self._agent({"stored_trade": "Welder", "stored_location": "Bengaluru",
+                             "campaign_location": ""})
+        for sa in agent._workflow.subagents.values():
+            sa.fixed_opening_skip_if = ["campaign_location"]
+
+        async def must_not_run(*a, **k):
+            raise AssertionError("the model must not be called")
+            yield  # pragma: no cover
+
+        agent._llm.stream = must_not_run
+        events = await _collect_events(agent, _make_turn_input())
+        spoken = " ".join(e.text for e in events if isinstance(e, SentenceEvent))
+        assert spoken.startswith("I found your details")
+
+    @pytest.mark.asyncio
     async def test_a_missing_value_falls_back_to_the_model(self):
         agent = self._agent({"stored_trade": "Welder", "stored_location": ""})
 

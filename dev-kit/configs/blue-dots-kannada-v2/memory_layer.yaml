@@ -61,6 +61,12 @@ state:
       # `trade`/`location` above stay reserved for what they say in THIS call.
       stored_trade:            { type: string, default: "" }
       stored_location:         { type: string, default: "" }
+      # Per-call campaign data from metadata.user_context (session_bootstrap
+      # user_context step). Session scope: it describes this call's campaign row.
+      campaign_name:           { type: string, default: "" }
+      campaign_location:       { type: string, default: "" }
+      campaign_notes:          { type: string, default: "" }
+      campaign_id:             { type: string, default: "" }
       # Job search results + selection
       selected_job_item_id:    { type: string, default: "" }
       # Profile-choice state (written during profile_choice/profile_setup phases)

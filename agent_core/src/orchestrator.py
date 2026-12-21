@@ -5377,7 +5377,9 @@ class AgentCore(AgentCoreBase):
                     else int((_counts or {}).get(next_subagent_id, 0) or 0) <= 1
                 )
                 _vals = {k: _first_present(bundle.session, k) for k in _requires}
-                _have_all = bool(_requires) and all(_vals.values())
+                _have_all = bool(_requires) and all(_vals.values()) and not any(
+                    _first_present(bundle.session, k)
+                    for k in (getattr(_sa, "fixed_opening_skip_if", []) or []))
                 # A fragment, not a template slot: an empty slot leaves its
                 # punctuation behind and a missing key drops the whole line.
                 _pfx_tmpl = (getattr(_sa, "fixed_opening_prefix", "") or "")
