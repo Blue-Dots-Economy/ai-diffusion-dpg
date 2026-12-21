@@ -1,0 +1,93 @@
+"""Kannada v2: the call ends on "ok, thanks", and apply turns cannot loop.
+
+Regression tests for the VoicERA test calls of 17 Dec 2026: every call ran to
+the 5-minute cap because "ok, thanks" to "end the call?" matched no rule, and
+"what should I change?" was asked 19 times with no way out.
+"""
+from pathlib import Path
+
+import pytest
+
+from eval.nlu.offline import OfflineGateway, load_merged_config
+from src.models import NLUResult
+from src.schema.config import MergedConfig
+from src.tool_registry import ToolRegistry
+from src.understanding.config import DialogueActConfig
+from src.understanding.models import DialogueActResult
+from src.understanding.postprocess import derive_intent
+from src.workflow_loader import AgentWorkflowLoader
+from tests.test_stream_turn import _make_agent_core
+
+# A session where the caller has not named a new trade or city yet.
+_NOTHING_NAMED = {"trade": "", "location": "", "update_stage": ""}
+KANNADA_V2 = Path(__file__).resolve().parents[2] / "dev-kit" / "configs" / "blue-dots-kannada-v2"
+
+
+@pytest.fixture(scope="module")
+def loaded():
+    cfg = load_merged_config(KANNADA_V2)
+    MergedConfig.validate_full(cfg)
+    wf = AgentWorkflowLoader().load(config=cfg, tool_registry=ToolRegistry(cfg, OfflineGateway(cfg)))
+    return cfg, wf, DialogueActConfig.from_config(cfg)
+
+
+def _intent(da, acts, pending, relation="answers_pending", gate_ok=True):
+    result = DialogueActResult(acts=tuple(acts), relation=relation)
+    return derive_intent(result, pending, da, gate_ok=gate_ok, resolved=False)[0]
+
+
+def _route(wf, sid, state, intent):
+    return _make_agent_core(workflow=wf)._resolve_next_subagent(
+        current_subagent=wf.subagents[sid],
+        nlu_result=NLUResult(intent=intent, entities={}, confidence=1.0),
+        session=state)[0]
+
+
+@pytest.mark.parametrize("pending", ["close_confirm", "closing_offer"])
+def test_thanks_to_a_closing_question_ends_the_call(loaded, pending):
+    _, _, da = loaded
+    assert _intent(da, ["acknowledge"], pending) == "termination_intent"
+
+
+def test_ok_thanks_at_confirm_close_reaches_ended(loaded):
+    _, wf, _ = loaded
+    state = {"close_return_to": "job_match"}
+    assert _route(wf, "confirm_close", state, "termination_intent") == "ended"
+
+
+@pytest.mark.parametrize("pending", ["wants_services", "more_jobs_offer"])
+def test_thanks_to_an_offer_asks_to_close(loaded, pending):
+    _, _, da = loaded
+    assert _intent(da, ["acknowledge"], pending) == "termination_blocked"
+
+
+def test_job_list_hands_a_blocked_close_to_confirm_close(loaded):
+    _, wf, _ = loaded
+    assert _route(wf, "job_match", {}, "termination_blocked") == "confirm_close"
+
+
+@pytest.mark.parametrize("acts", [["acknowledge"], ["affirm"]])
+def test_thanks_or_yes_to_what_to_change_leaves_profile_update(loaded, acts):
+    _, wf, da = loaded
+    intent = _intent(da, acts, "what_to_change")
+    assert intent == "profile_update_declined"
+    assert _route(wf, "profile_update", {}, intent) == "job_match"
+
+
+def test_profile_update_never_asks_a_fourth_time(loaded):
+    _, wf, _ = loaded
+    state = {**_NOTHING_NAMED, "subagent_entry_count": {"profile_update": 4}}
+    assert _route(wf, "profile_update", state, "any_input") == "job_match"
+
+
+def test_profile_update_still_waits_on_early_turns(loaded):
+    _, wf, _ = loaded
+    state = {**_NOTHING_NAMED, "subagent_entry_count": {"profile_update": 2}}
+    assert _route(wf, "profile_update", state, "any_input") == "profile_update"
+
+
+def test_only_closing_phases_get_the_goodbye_policy(loaded):
+    cfg, _, _ = loaded
+    allow = set(cfg["conversation"]["session_end_eval"]["subagents"])
+    assert "job_match" not in allow
+    assert "profile_update" not in allow
