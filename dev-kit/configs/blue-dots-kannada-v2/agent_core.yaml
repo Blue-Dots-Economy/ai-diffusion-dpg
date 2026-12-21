@@ -877,6 +877,15 @@ preprocessing:
       - { pending: close_confirm, caller: "ಹೌದು, ಸರಿ", out: { acts: [affirm], relation: answers_pending } }
       - { pending: close_confirm, caller: "ಸರಿ", out: { acts: [affirm], relation: answers_pending } }
       - { pending: close_confirm, caller: "ಸರಿ ಧನ್ಯವಾದ", out: { acts: [affirm], relation: answers_pending } }
+      - { pending: close_confirm, caller: "ಠೀಕ್ ಹೆ ಧನ್ಯವಾದ", out: { acts: [affirm], relation: answers_pending } }
+      - { pending: close_confirm, caller: "ಧನ್ಯವಾದ", out: { acts: [affirm], relation: answers_pending } }
+      # Garbled speech from real calls: a request to apply with no job named is a
+      # yes with nothing to resolve; "first" heard as "ಮೂಡಿಲಿನ" is still option 1.
+      - { pending: select_job, caller: "ಸರಿ ಅಡಾಕ್ಯ ಆಜಿ ಹಕಿರಿ ನಾನಾ ಬೇಕು", out: { acts: [affirm], relation: answers_pending } }
+      - { pending: select_job, caller: "ಮೂಡಿಲಿನ ಕೆಲಸದ ಬ್ಯಾಗ್ಸ್ ಸ್ವಲ್ಪ ಹೆಲಿರಿ", out: { acts: [select], relation: answers_pending, reference: { option: 1, spoken: "ಮೂಡಿಲಿನ" } } }
+      - { pending: select_job, caller: "ಮೊದಲನೇದಕ್ಕೆ ಅರ್ಜಿ ಹಾಕಿ", out: { acts: [select], relation: answers_pending, reference: { option: 1, spoken: "ಮೊದಲನೇದಕ್ಕೆ" } } }
+      - { pending: submit_confirm, caller: "ಹುದು ಸೇವ್ ಮಾಡಿ ಕರುವಾಗಿ", out: { acts: [affirm], relation: answers_pending } }
+      - { pending: what_to_change, caller: "ಸರಿ ತುಂಬ ಧನ್ಯವಾದ", out: { acts: [acknowledge], relation: answers_pending } }
       - { pending: close_confirm, caller: "ಆಯ್ತು", out: { acts: [affirm], relation: answers_pending } }
       - { pending: close_confirm, caller: "ಇಲ್ಲ, ಇನ್ನೂ ಮಾತಾಡಬೇಕು", out: { acts: [deny], relation: answers_pending } }
       - { pending: submit_confirm, caller: "ಸರಿ ಧನ್ಯವಾದ", out: { acts: [affirm], relation: answers_pending } }
@@ -969,6 +978,10 @@ preprocessing:
     act_intents:
       - { acts: [affirm], pending: wants_services, relation: answers_pending, intent: services_request }
       - { acts: [deny], pending: wants_services, relation: answers_pending, intent: services_declined }
+      # A bare thanks to an offer is a leave-taking, not an answer: ask confirm_close's
+      # one question instead of offering again.
+      - { acts: [acknowledge], pending: wants_services, intent: termination_blocked }
+      - { acts: [acknowledge], pending: more_jobs_offer, intent: termination_blocked }
       # A bare "no" to "still looking for <trade> in your saved town?" means the
       # offer does not fit, not "change my details": it used to derive
       # update_profile_request, which sent callers without consent on file into
@@ -979,6 +992,11 @@ preprocessing:
       - { acts: [affirm], pending: confirm_update, relation: answers_pending, intent: profile_update_confirmed }
       - { acts: [deny], pending: confirm_update, relation: answers_pending, intent: profile_update_declined }
       - { acts: [deny], pending: what_to_change, relation: answers_pending, intent: profile_update_declined }
+      # Only a clear "nothing" left this phase; "ಸರಿ ತುಂಬ ಧನ್ಯವಾದ" and "ಹೌದು, ಸೇವ್
+      # ಮಾಡಿ" re-asked "what should I change?" 19 times (17 Dec). Neither names a
+      # change, so the search carries on with what is saved.
+      - { acts: [acknowledge], pending: what_to_change, intent: profile_update_declined }
+      - { acts: [affirm], pending: what_to_change, intent: profile_update_declined }
       # Declining jobs, whatever was being asked at the time.
       - { acts: [deny], relation: new_topic, topic: services, intent: jobs_declined }
       - { acts: [deny], pending: consent, relation: answers_pending, intent: decline }
@@ -1027,6 +1045,11 @@ preprocessing:
       - { acts: [affirm], pending: close_confirm, relation: answers_pending, intent: termination_intent, gated: true }
       - { acts: [affirm], pending: close_confirm, relation: unclear, intent: termination_intent, gated: true }
       - { acts: [deny], pending: closing_offer, intent: termination_intent, gated: true }
+      # "ಸರಿ ಧನ್ಯವಾದ" / "ಧನ್ಯವಾದ" after "end the call?" or "anything else?" is
+      # read as acknowledge, which matched no row: the call went back to the
+      # job list and never hung up (VoicERA test calls, 17 Dec).
+      - { acts: [acknowledge], pending: close_confirm, intent: termination_intent, gated: true }
+      - { acts: [acknowledge], pending: closing_offer, intent: termination_intent, gated: true }
     termination_gate:
       any_of:
         - { pending: closing_offer }
@@ -2670,6 +2693,15 @@ agent_workflow:
           • "ಇಲ್ಲ" → ask the three-way question below.
         Never present a row from another city as though it were in theirs.
 
+        ## They want to apply, or say yes, but no job is named
+        With a list read out, a "ಹೌದು", "ಸರಿ" or "ಅರ್ಜಿ ಹಾಕಿ" that does not say
+        which job is a request to go ahead, not a new search. Ask which one,
+        naming the jobs by number and role, then STOP:
+          "ಯಾವ ಕೆಲಸಕ್ಕೆ ಅರ್ಜಿ ಹಾಕ್ಲಿ — ಒಂದನೇದು <role>, ಎರಡನೇದು <role>?"
+        Only one job was read out → that is the job; ask nothing.
+        Never search again, never offer another town or trade, and never ask
+        what to change on this turn.
+
         ## No-match — count before you speak
         **Never say a no-jobs line while any surviving job is still unshown.** A
         short "ಇಲ್ಲ", "ಬೇರೆ ಏನಾದ್ರೂ", "ಇವು ದೂರ ಇವೆ" rejects those jobs, not the service,
@@ -3412,6 +3444,10 @@ agent_workflow:
         - { intent: "*", conditions: [{ field: update_stage, operator: in, value: [true, skipped] }, { field: update_return_to, operator: eq, value: apply_confirm }], next_subagent_id: apply_confirm }
         - { intent: "*", conditions: [{ field: update_stage, operator: in, value: [true, skipped] }, { field: update_return_to, operator: eq, value: service_match }], next_subagent_id: service_match }
         - { intent: "*", conditions: [{ field: update_stage, operator: in, value: [true, skipped] }], next_subagent_id: job_match }
+        # Never ask "what to change?" a fourth time: carry on with what is saved.
+        - { intent: "*", conditions: [{ field: subagent_entry_count.profile_update, operator: gt, value: 3 }, { field: update_return_to, operator: eq, value: apply_confirm }], next_subagent_id: apply_confirm, session_writes: { update_stage: skipped } }
+        - { intent: "*", conditions: [{ field: subagent_entry_count.profile_update, operator: gt, value: 3 }, { field: update_return_to, operator: eq, value: service_match }], next_subagent_id: service_match, session_writes: { update_stage: skipped } }
+        - { intent: "*", conditions: [{ field: subagent_entry_count.profile_update, operator: gt, value: 3 }], next_subagent_id: job_match, session_writes: { update_stage: skipped } }
         - intent: "*"
           next_subagent_id: profile_update
 

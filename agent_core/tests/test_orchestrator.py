@@ -1662,6 +1662,30 @@ def test_session_end_eval_prompt_none_when_disabled():
     assert kwargs.get("session_end_eval_prompt") is None
 
 
+def test_session_end_eval_prompt_withheld_from_subagent_outside_allowlist():
+    """A subagent that cannot call end_session never sees the goodbye policy.
+
+    The policy carries the goodbye wording; given to a phase without the tool,
+    the model says goodbye and the call never hangs up (VoicERA, 17 Dec).
+    """
+    cfg = _config_with_session_end_eval(enabled=True, prompt="Say bye, then end_session.",
+                                        subagents=["ended"])
+    agent = _make_agent_with_config(cfg)
+    agent.process_turn(_turn_input())
+    kwargs = agent._manager_agent.build_system_prompt.call_args.kwargs
+    assert kwargs.get("session_end_eval_prompt") is None
+
+
+def test_session_end_eval_prompt_given_to_subagent_in_allowlist():
+    """A subagent on the allowlist still gets the policy with its tool."""
+    cfg = _config_with_session_end_eval(enabled=True, prompt="Say bye, then end_session.",
+                                        subagents=["market_truth"])
+    agent = _make_agent_with_config(cfg)
+    agent.process_turn(_turn_input())
+    kwargs = agent._manager_agent.build_system_prompt.call_args.kwargs
+    assert kwargs.get("session_end_eval_prompt") == "Say bye, then end_session."
+
+
 def test_process_turn_threads_session_ended_true_into_turn_result():
     """When manager.session_ended=True, TurnResult.session_ended is True."""
     cfg = _config_with_session_end_eval(enabled=True, prompt="p")

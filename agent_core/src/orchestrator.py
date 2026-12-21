@@ -488,6 +488,26 @@ class AgentCore(AgentCoreBase):
             ((config.get("agent") or {}).get("prompt_session_fields")) or [])
         self._init_predispatch(config)
 
+    def _session_end_prompt_for(self, subagent_id: str) -> str | None:
+        """Return the end-session policy for a subagent that can call ``end_session``.
+
+        The policy tells the model to say goodbye and then call the tool. A
+        subagent outside ``session_end_eval.subagents`` has no such tool, so
+        the policy would only make it say goodbye while the call stays open.
+
+        Args:
+            subagent_id: The subagent this turn's prompt is built for.
+
+        Returns:
+            The configured policy, or ``None`` when end-of-session evaluation
+            is off or the subagent is outside a non-empty allowlist.
+        """
+        if not self._session_end_eval_enabled:
+            return None
+        if self._session_end_subagents and subagent_id not in self._session_end_subagents:
+            return None
+        return self._session_end_eval_prompt
+
     def _init_predispatch(self, config: dict) -> None:
         """Read the pre-dispatch inputs and check rule args are agent params (Spec E §4, plan ruling 5).
 
@@ -1952,9 +1972,7 @@ class AgentCore(AgentCoreBase):
             channel_config=channel_config,
             is_resumption=is_resumption,
             user_state_guidance=user_state_guidance_text,
-            session_end_eval_prompt=(
-                self._session_end_eval_prompt if self._session_end_eval_enabled else None
-            ),
+            session_end_eval_prompt=self._session_end_prompt_for(next_subagent.id),
             known_facts=tool_cache.render_known_facts(),
             caller_turn=render_caller_turn(understanding),
             state=state_text,
@@ -5504,9 +5522,7 @@ class AgentCore(AgentCoreBase):
                 channel_config=channel_config,
                 is_resumption=is_resumption,
                 user_state_guidance=stream_user_state_guidance_text,
-                session_end_eval_prompt=(
-                    self._session_end_eval_prompt if self._session_end_eval_enabled else None
-                ),
+                session_end_eval_prompt=self._session_end_prompt_for(next_subagent.id),
                 known_facts=tool_cache.render_known_facts(),
                 caller_turn=render_caller_turn(understanding),
                 state=state_text,
