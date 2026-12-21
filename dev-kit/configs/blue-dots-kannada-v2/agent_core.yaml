@@ -78,7 +78,7 @@ agent:
   # Session fields shown to the LLM in <state> collected. These three are written
   # by fetch_profile's response.session_mapping (action_gateway.yaml), and the
   # profile_resolve prompt reads them from <state> collected.
-  prompt_session_fields: [profile_item_id, stored_trade, stored_location,
+  prompt_session_fields: [profile_item_id, stored_trade, stored_location, campaign_location,
                           user_terms, user_privacy, profile_consent, has_age]
   history_turns: 2
   state_fields: [applications_submitted, selected_job_item_id]
@@ -2364,6 +2364,11 @@ agent_workflow:
       # The gate reads this list, not the template's placeholders, so the two
       # are allowed to differ on purpose.
       fixed_opening_requires: [stored_trade, stored_location]
+      # A campaign town (metadata.user_context → campaign_location) replaces the
+      # saved one, and it has to be SAID: "in your saved town" would search a
+      # town the caller was not asked about. The CSV value may be in Latin
+      # script, so the model writes that line (Path A) in Kannada script.
+      fixed_opening_skip_if: [campaign_location]
       # No name prefix (campaign 1, 2 Dec). stored_name was spoken raw: the
       # placeholder "user" ("user ಜೀ") and Latin-script names the voice read
       # badly. VoicERA's greeting now opens with the CSV contact_name, so the
@@ -2413,9 +2418,17 @@ agent_workflow:
         in quotes; treat the trade as unknown and ask as in Path B.
 
         **"ನಿಮ್ಮ ಮಾಹಿತಿ ಸಿಕ್ತು" is ONLY for when there is something to offer** —
-        a usable `stored_trade` AND a `stored_location`. With either missing, do
-        not open with it; ask the missing question on its own. Never tell the
-        caller what we do or do not hold on them.
+        a usable `stored_trade` AND a place (`campaign_location`, else
+        `stored_location`). With either missing, do not open with it; ask the
+        missing question on its own. Never tell the caller what we do or do not
+        hold on them.
+
+        **`campaign_location` set** (the town this call's campaign is for): it
+        replaces the saved town. ONE sentence, ONE question, then STOP:
+          "ನಿಮ್ಮ ಮಾಹಿತಿ ಸಿಕ್ತು — <town>ನಲ್ಲಿ ಇನ್ನೂ <trade> ಜಾಬ್ ನೋಡ್ತಾ ಇದ್ದೀರಾ?"
+        <town> is `campaign_location` written in Kannada script (Dharwad →
+        ಧಾರವಾಡ, Hubli/Hubballi → ಹುಬ್ಬಳ್ಳಿ), with any digits dropped. Never
+        mention `stored_location` on such a call.
 
         With both, ONE sentence, ONE question, then STOP:
           "ನಿಮ್ಮ ಮಾಹಿತಿ ಸಿಕ್ತು — ನಿಮ್ಮ ಸೇವ್ ಆಗಿರೋ ಊರಲ್ಲೇ ಇನ್ನೂ <trade> ಜಾಬ್
@@ -2456,6 +2469,11 @@ agent_workflow:
 
           1. work  — "ನೀವು ಯಾವ ಥರದ ಕೆಲಸ ನೋಡ್ತಾ ಇದ್ದೀರಾ — ಅಥವಾ ಯಾವುದಾದ್ರೂ ಸರಿನಾ?"
           2. place — "ನೀವು ಯಾವ ಸಿಟಿ ಅಥವಾ ಏರಿಯಾದಲ್ಲಿ ಕೆಲಸ ನೋಡ್ತಾ ಇದ್ದೀರಾ?"
+
+        With `campaign_location` set, never ask question 2: name the town in
+        question 1 instead, so the caller hears it and can correct it:
+          "<town>ನಲ್ಲಿ ನೀವು ಯಾವ ಥರದ ಕೆಲಸ ನೋಡ್ತಾ ಇದ್ದೀರಾ?"
+        If they name a different place, theirs wins.
 
         Never name a trade before a tool has returned one — no example trade, no
         plausible local job. Gave both in one breath ("ಹುಬ್ಬಳ್ಳಿಯಲ್ಲಿ ವೆಲ್ಡಿಂಗ್")
@@ -2574,6 +2592,12 @@ agent_workflow:
               operator: not_eq
               value: ""
           next_subagent_id: job_match
+        # The campaign town was named in the trade question; a trade is enough.
+        - intent: "*"
+          conditions:
+            - { field: trade, operator: not_eq, value: "" }
+            - { field: campaign_location, operator: not_eq, value: "" }
+          next_subagent_id: job_match
         # The caller HAS a live profile: entry 1 makes the offer, and their
         # answer leads straight to the search. Accepting uses the stored
         # values; declining means their own words are already in
@@ -2633,7 +2657,7 @@ agent_workflow:
           unless_fresh: true
           args:
             query_text:
-              template: "{trade|stored_trade} jobs in {location|stored_location}"
+              template: "{trade|stored_trade} jobs in {location|campaign_location|stored_location}"
               normalise: { location: city_canonical }
 
       system_prompt: |
@@ -2644,7 +2668,8 @@ agent_workflow:
         ## The search has already run
         `fetch_jobs` was run for you before you speak, with the caller's work and the
         place, taken from `trade` / `location` (what they said this call — always wins),
-        else `stored_trade` / `stored_location`. Speak from that result. If one
+        else the campaign's town (`campaign_location`), else `stored_trade` /
+        `stored_location`. Speak from that result. If one
         of the two is really missing from both, ask for that ONE and nothing
         else.
 

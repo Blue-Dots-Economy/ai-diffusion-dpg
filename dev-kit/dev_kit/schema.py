@@ -630,6 +630,11 @@ class SubAgentSchema(BaseModel):
         default=False,
         description="Speak the fixed opening on every entry to the phase, not only the first.",
     )
+    fixed_opening_skip_if: list[str] = Field(
+        default_factory=list,
+        description="Session fields that, when any has a value, let the model write the turn "
+                    "instead of the fixed opening.",
+    )
     special_handler: Literal["hitl", "whatsapp_handoff"] | None = Field(
         default=None,
         description="Optional framework-level handler. "

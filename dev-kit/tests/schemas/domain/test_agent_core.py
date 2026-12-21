@@ -949,3 +949,14 @@ def test_session_bootstrap_rejects_bool_key_type_and_enum_without_values():
     with pytest.raises(ValidationError):
         SessionBootstrapSection(steps=[{"type": "user_context", "keys": {
             "k": {"aliases": ["k"], "targets": ["x"], "type": "enum"}}}])
+
+
+def test_subagent_fixed_opening_skip_if_defaults_empty_and_loads():
+    assert SubAgent(**_subagent_kwargs()).fixed_opening_skip_if == []
+    sa = SubAgent(**_subagent_kwargs(fixed_opening_skip_if=["campaign_location"]))
+    assert sa.fixed_opening_skip_if == ["campaign_location"]
+
+
+def test_subagent_fixed_opening_skip_if_rejects_a_bare_string_list_item():
+    with pytest.raises(ValidationError):
+        SubAgent(**_subagent_kwargs(fixed_opening_skip_if=[{"field": "x"}]))
