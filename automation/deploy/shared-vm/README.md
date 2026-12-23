@@ -136,6 +136,32 @@ curl -N localhost:8008/v1/chat/completions \
        "messages":[{"role":"user","content":"hello"}]}'
 ```
 
+## Trial: Gemma on VoicERA's vLLM
+
+`docker-compose.gemma.yml` points `agent_core`, and only `agent_core`, at the
+`bluedots-model-proxy` server. The `blue-dots-kannada-v2` config on this branch
+names the Gemma model everywhere, so use the two together.
+
+The server needs a context of at least 20,000 tokens (32,768 recommended). At
+8,192 the job search step is rejected before the caller says anything.
+
+```bash
+docker inspect bluedots-model-proxy \
+  --format '{{range $n, $_ := .NetworkSettings.Networks}}{{$n}} {{end}}'
+
+# add to .env
+COMPOSE_FILE=docker-compose.yml:docker-compose.gemma.yml
+DOMAIN=blue-dots-kannada-v2
+MODEL_PROXY_NETWORK=<network printed above>
+
+docker compose up -d
+docker compose exec -T agent_core python - < bin/check_model.py
+```
+
+Take calls only when every check passes. To go back, remove `COMPOSE_FILE` from
+`.env`, check out the previous config, and run
+`docker compose up -d --force-recreate agent_core`.
+
 ## Reaching the bridge
 
 `8008` is published on **127.0.0.1 only**, never `0.0.0.0`: the bridge has **no

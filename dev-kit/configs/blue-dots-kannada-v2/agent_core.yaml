@@ -36,8 +36,13 @@ agent:
   # Agent Core, so it tracks the model rather than any one channel.
   # 5.4-mini stays as the fallback. Re-validate this pairing before
   # changing either model.
-  primary_model: gpt-4.1-mini-2025-04-14
-  fallback_model: gpt-5.4-mini-2026-03-17
+  #
+  # GEMMA TRIAL: the notes above describe the OpenAI pairing. Here every model is
+  # Gemma 4 on VoicERA's vLLM server, reached with OPENAI_BASE_URL (see
+  # automation/deploy/shared-vm/docker-compose.gemma.yml). Primary and fallback
+  # are the same server, so there is no real fallback during the trial.
+  primary_model: gemma-4-26b-a4b
+  fallback_model: gemma-4-26b-a4b
   # OFF, deliberately. This gate intercepts turns 1 and 2 in the
   # orchestrator, BEFORE the workflow runs — the LLM is never called and no
   # subagent sees those turns. That made consent impossible to sequence
@@ -157,6 +162,9 @@ predispatch_tables:
 
 channels:
   bridge:
+    # vLLM rejects a request when prompt + max_tokens exceeds its context, and the
+    # default is 4096. Voice replies and tool arguments fit well inside 1024.
+    max_tokens: 1024
     system_prompt_suffix: |
       You are speaking to someone on a phone call, not writing a chat message.
       They HEAR your reply through a voice client; they cannot see it. There is
@@ -848,7 +856,7 @@ preprocessing:
     # of deciding the call.
     enabled: false
     provider: openai
-    model: gpt-4.1-mini-2025-04-14
+    model: gemma-4-26b-a4b
     default_language: kannada
     supported_languages: [english, kannada]
     transliteration: true
@@ -858,7 +866,7 @@ preprocessing:
     # NLU runs on the same OpenAI model as the rest of the stack, which is
     # the configuration the journey was validated on.
     provider: openai
-    model: gpt-4.1-mini-2025-04-14
+    model: gemma-4-26b-a4b
     user_state_confidence_threshold: 0.4
 
     signal_intents:
