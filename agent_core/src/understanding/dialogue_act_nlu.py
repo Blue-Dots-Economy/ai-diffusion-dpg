@@ -60,7 +60,11 @@ def _obj(properties: dict) -> dict:
 
 
 def build_output_schema(cfg: DialogueActConfig) -> dict:
-    """Strict-mode JSON schema for the NLU output (every object closed, every key required).
+    """JSON schema for the NLU output, every object closed.
+
+    Every key is required in strict mode. Otherwise only ``acts`` and
+    ``relation`` are, so a model that stops once it has answered can close the
+    object instead of padding it to the token cap.
 
     Args:
         cfg: Parsed dialogue-act config.
@@ -88,7 +92,10 @@ def build_output_schema(cfg: DialogueActConfig) -> dict:
     if cfg.user_states:
         props["user_state"] = _obj({"id": {"type": "string", "enum": [s["id"] for s in cfg.user_states]},
                                     "confidence": {"type": "number"}})
-    return _obj(props)
+    schema = _obj(props)
+    if not cfg.strict_output:
+        schema["required"] = ["acts", "relation"]
+    return schema
 
 
 def _slot_line(spec: SlotSpec) -> str:
@@ -203,7 +210,7 @@ class DialogueActNLU(DialogueActNLUBase):
             response = self._provider.call(ChatRequest(
                 messages=[Message(role="user", content=[TextBlock(text=user_message)])],
                 system=SystemPrompt(blocks=[TextBlock(text=self._system_text, cache_hint=hint)]),
-                output_format=OutputFormat(schema=self._schema, strict=True),
+                output_format=OutputFormat(schema=self._schema, strict=self._cfg.strict_output),
                 max_tokens=400,
             ))
             if response.stop_reason == "error" and response.parsed_output is None:

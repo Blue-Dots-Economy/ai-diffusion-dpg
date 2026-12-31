@@ -983,3 +983,10 @@ def test_nlu_section_accepts_temperature():
 def test_nlu_section_rejects_out_of_range_temperature(value):
     with pytest.raises(ValidationError):
         NLUProcessorSection(model=_ANTHROPIC_PRIMARY, temperature=value)
+
+
+def test_nlu_section_strict_output():
+    assert NLUProcessorSection(model=_ANTHROPIC_PRIMARY).strict_output is True
+    assert NLUProcessorSection(model=_ANTHROPIC_PRIMARY, strict_output=False).strict_output is False
+    with pytest.raises(ValidationError):
+        NLUProcessorSection(model=_ANTHROPIC_PRIMARY, strict_output="sometimes")
