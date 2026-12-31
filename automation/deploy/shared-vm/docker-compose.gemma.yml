@@ -1,0 +1,24 @@
+# Trial override: run agent_core on VoicERA's Gemma 4 (vLLM) instead of OpenAI.
+#
+# In .env, so that a later plain `docker compose up -d` keeps it:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.gemma.yml
+#   DOMAIN=blue-dots-kannada-v2
+#   MODEL_PROXY_NETWORK=<docker network the bluedots-model-proxy container is on>
+#
+# If the proxy is already on dpg_net, delete both `networks` blocks below.
+services:
+  agent_core:
+    # Skips exec_with_secrets.py on purpose. It would load the real OpenAI key
+    # over the placeholder below, and the SDK would send that key to the proxy.
+    # OPENAI_API_KEY is the only secret agent_core reads.
+    entrypoint: ["python"]
+    command: ["main.py"]
+    environment:
+      - OPENAI_BASE_URL=${MODEL_BASE_URL:-http://bluedots-model-proxy:8000/v1}
+      - OPENAI_API_KEY=dummy
+    networks: [model_proxy]
+
+networks:
+  model_proxy:
+    external: true
+    name: ${MODEL_PROXY_NETWORK:?set MODEL_PROXY_NETWORK in .env}

@@ -489,6 +489,10 @@ class NLUProcessorConfig(BaseModel):
         default=None, ge=0.0, le=2.0,
         description="Sampling temperature for the NLU call; None inherits agent.temperature",
     )
+    strict_output: bool = Field(
+        default=True,
+        description="Require every NLU output key; false requires only acts and relation",
+    )
     retry_attempts: int = Field(default=2, ge=1, description="dialogue_act NLU total attempts")
     topics: list[str] = Field(default_factory=list, description="Topics for 'ask' / 'request_change' acts")
     signals: list[str] = Field(default_factory=list, description="Signal names NLU may emit")

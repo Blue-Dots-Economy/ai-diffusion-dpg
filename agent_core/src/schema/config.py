@@ -703,6 +703,7 @@ class NLUProcessorConfig(BaseModel):
     abandons_offered_acts: list[str] = Field(default_factory=list)
     off_track: OffTrackConfig = Field(default_factory=OffTrackConfig)
     temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
+    strict_output: bool = True
 
 
 class PreprocessingConfig(BaseModel):
