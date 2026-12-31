@@ -1005,6 +1005,8 @@ preprocessing:
       - { pending: what_to_change, caller: "ಬಿಡಿ", out: { acts: [deny], relation: answers_pending } }
       - { pending: what_to_change, caller: "ಏನೂ ಬದಲಾಯಿಸೋದು ಬೇಡ", out: { acts: [deny], relation: answers_pending } }
     act_intents:
+      - { acts: [affirm], pending: wants_services, topic: search, intent: explore_more }
+      - { acts: [provide_info], pending: wants_services, topic: search, intent: explore_more }
       - { acts: [affirm], pending: wants_services, relation: answers_pending, intent: services_request }
       - { acts: [deny], pending: wants_services, relation: answers_pending, intent: services_declined }
       # A bare thanks to an offer is a leave-taking, not an answer: ask confirm_close's
