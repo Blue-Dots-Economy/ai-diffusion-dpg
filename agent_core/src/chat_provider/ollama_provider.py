@@ -189,6 +189,7 @@ class OllamaChatProvider(ChatProviderBase):
         # When OLLAMA_API_KEY is set, switch to cloud mode using the openai
         # SDK pointed at the Ollama-hosted OpenAI-compatible endpoint.
         api_key = os.environ.get("OLLAMA_API_KEY", "")
+        self._temperature: float | None = config.get("temperature")
 
         if api_key:
             # Cloud mode: use the openai SDK with API key auth.
@@ -757,6 +758,8 @@ class OllamaChatProvider(ChatProviderBase):
                 "num_predict": request.max_tokens,
             },
         }
+        if self._temperature is not None:
+            wire["options"]["temperature"] = self._temperature
 
         # Tools (if supported by model).
         tools = list(request.tools)
@@ -1041,6 +1044,8 @@ class OllamaChatProvider(ChatProviderBase):
             "messages": wire_messages,
             "timeout": self._timeout_s,
         }
+        if self._temperature is not None:
+            wire["temperature"] = self._temperature
 
         # Tools.
         tools = list(request.tools)

@@ -361,6 +361,20 @@ class TestHelperProviderConstruction:
         assert captured[0]["sdk_max_retries"] == 0
         assert captured[0]["retry_on_timeout"] is False
 
+    def test_dialogue_act_provider_uses_its_own_temperature(self):
+        cfg = {"agent": self._agent_block(temperature=0.3),
+               "preprocessing": {"nlu_processor": {"temperature": 0.0}}}
+        _, captured = self._build_capturing(cfg)
+        assert captured[0]["temperature"] == 0.0
+
+    def test_dialogue_act_provider_inherits_agent_temperature(self):
+        _, captured = self._build_capturing({"agent": self._agent_block(temperature=0.3), "preprocessing": {}})
+        assert captured[0]["temperature"] == 0.3
+
+    def test_dialogue_act_provider_without_temperature_sends_none(self):
+        _, captured = self._build_capturing({"agent": self._agent_block(), "preprocessing": {}})
+        assert captured[0]["temperature"] is None
+
     def test_dialogue_act_provider_with_different_provider_builds_that_provider(self):
         """Regression: agent.provider=openai with a Claude NLU model must build an
         Anthropic provider for the NLU call, not an OpenAI one with a Claude model.

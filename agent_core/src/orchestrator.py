@@ -1190,6 +1190,7 @@ class AgentCore(AgentCoreBase):
             "primary_model": nlu.get("model") or agent_cfg.get("primary_model", ""),
             "timeout_ms": self._dialogue_cfg.timeout_ms,
             "retry_attempts": self._dialogue_cfg.retry_attempts,
+            "temperature": nlu["temperature"] if nlu.get("temperature") is not None else agent_cfg.get("temperature"),
             "sdk_max_retries": 0,
             "retry_on_timeout": False,
         })

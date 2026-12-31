@@ -358,6 +358,7 @@ Config is loaded at startup from two YAML files: `config/dpg.yaml` (framework de
 | `agent.fallback_model` | Model used after primary exhausts retries |
 | `agent.timeout_ms` | Per-request timeout in milliseconds |
 | `agent.retry_attempts` | Retries on transient failures before fallback |
+| `agent.temperature` | Sampling temperature for the main LLM (0–2). Unset keeps the model's default. Some models (for example OpenAI reasoning models) reject a custom value |
 | `agent.max_tool_rounds` | Max tool → LLM cycles per turn |
 | `agent.ask_for_consent` | Whether to gate write/identity connectors on user consent |
 | `conversation.blocked_message` | Returned when input is blocked by Trust Layer |
@@ -380,6 +381,7 @@ Config is loaded at startup from two YAML files: `config/dpg.yaml` (framework de
 | `preprocessing.language_normalisation.model` / `provider` / `supported_languages` | Dialect/transliteration config |
 | `preprocessing.nlu_processor.model` / `slots` / `act_intents` / `topics` / `signals` / `signal_intents` / `termination_gate` / `examples` / `off_track` | Dialogue-act NLU config |
 | `preprocessing.nlu_processor.user_state_confidence_threshold` | Sticky fallback for the user-state classifier |
+| `preprocessing.nlu_processor.temperature` | Sampling temperature for the NLU call (0–2). Unset inherits `agent.temperature` |
 
 ### Agent workflow (subagents)
 

@@ -960,3 +960,26 @@ def test_subagent_fixed_opening_skip_if_defaults_empty_and_loads():
 def test_subagent_fixed_opening_skip_if_rejects_a_bare_string_list_item():
     with pytest.raises(ValidationError):
         SubAgent(**_subagent_kwargs(fixed_opening_skip_if=[{"field": "x"}]))
+
+
+def test_agent_section_accepts_temperature():
+    a = AgentSection(primary_model=_ANTHROPIC_PRIMARY, fallback_model=_ANTHROPIC_FALLBACK, temperature=0.3)
+    assert a.temperature == 0.3
+    assert AgentSection(primary_model=_ANTHROPIC_PRIMARY, fallback_model=_ANTHROPIC_FALLBACK).temperature is None
+
+
+@pytest.mark.parametrize("value", [-0.1, 2.1])
+def test_agent_section_rejects_out_of_range_temperature(value):
+    with pytest.raises(ValidationError):
+        AgentSection(primary_model=_ANTHROPIC_PRIMARY, fallback_model=_ANTHROPIC_FALLBACK, temperature=value)
+
+
+def test_nlu_section_accepts_temperature():
+    assert NLUProcessorSection(model=_ANTHROPIC_PRIMARY, temperature=0).temperature == 0
+    assert NLUProcessorSection(model=_ANTHROPIC_PRIMARY).temperature is None
+
+
+@pytest.mark.parametrize("value", [-1, 3])
+def test_nlu_section_rejects_out_of_range_temperature(value):
+    with pytest.raises(ValidationError):
+        NLUProcessorSection(model=_ANTHROPIC_PRIMARY, temperature=value)

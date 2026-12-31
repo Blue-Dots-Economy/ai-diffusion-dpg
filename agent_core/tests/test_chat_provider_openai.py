@@ -741,3 +741,21 @@ class TestRetryOptions:
             side_effect=[_FakeTimeout(), _mk_openai_completion(text="ok")])
         resp = p.call(ChatRequest(messages=[Message(role="user", content=[TextBlock(text="hi")])]))
         assert resp.stop_reason == "end_turn"
+
+
+class TestTemperature:
+    def _req(self) -> ChatRequest:
+        return ChatRequest(messages=[Message(role="user", content=[TextBlock(text="hi")])])
+
+    def test_configured_temperature_is_sent(self):
+        with patch("openai.OpenAI"), patch("openai.AsyncOpenAI"):
+            p = OpenAIChatProvider({**VALID_CONFIG, "temperature": 0.0})
+        assert p._to_wire(self._req())["temperature"] == 0.0
+
+    def test_unset_temperature_is_not_sent(self):
+        assert "temperature" not in _make_provider()._to_wire(self._req())
+
+    def test_null_temperature_is_not_sent(self):
+        with patch("openai.OpenAI"), patch("openai.AsyncOpenAI"):
+            p = OpenAIChatProvider({**VALID_CONFIG, "temperature": None})
+        assert "temperature" not in p._to_wire(self._req())

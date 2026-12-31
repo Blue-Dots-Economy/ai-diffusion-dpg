@@ -76,6 +76,7 @@ class AgentSection(BaseModel):
     fallback_model: ChatModelField = Field(..., description="Fallback LLM (must match provider, must differ from primary)")
     features: FeaturesSection = Field(default_factory=FeaturesSection)
     timeout_ms: int = Field(default=10000, gt=0, le=60000)
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     retry_attempts: int = Field(default=2, ge=0, le=5)
     retry_backoff_seconds: list[float] = Field(default_factory=lambda: [0, 0.5, 1.0])
     max_tool_rounds: int = Field(default=3, ge=1, le=20)
@@ -304,6 +305,7 @@ class NLUProcessorSection(BaseModel):
     # Mirrors agent_core/src/schema/config.py.
     abandons_offered_acts: list[str] = Field(default_factory=list)
     off_track: OffTrackConfig = Field(default_factory=OffTrackConfig)
+    temperature: Optional[float] = Field(None, ge=0, le=2)
 
     @model_validator(mode="after")
     def model_must_match_helper_provider(self) -> "NLUProcessorSection":

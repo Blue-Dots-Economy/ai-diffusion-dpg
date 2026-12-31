@@ -42,6 +42,10 @@ _RELATION_TEXT = {
 }
 
 
+_MAX_ACTS = 3
+_MAX_EXTRAS = 3
+
+
 def _slot_schema(spec: SlotSpec) -> dict:
     if spec.type == "int":
         return {"type": ["integer", "null"]}
@@ -66,17 +70,20 @@ def build_output_schema(cfg: DialogueActConfig) -> dict:
     """
     signal_items = {"type": "string", "enum": list(cfg.signals)} if cfg.signals else {"type": "string"}
     props = {
-        "acts": {"type": "array", "items": {"type": "string", "enum": list(ACTS)}},
+        "acts": {"type": "array", "items": {"type": "string", "enum": list(ACTS)}, "maxItems": _MAX_ACTS},
         "relation": {"type": "string", "enum": list(RELATIONS)},
         "topic": {"type": ["string", "null"], "enum": [*cfg.topics, None]} if cfg.topics else {"type": "null"},
         # Pairs, not an object keyed by every slot: strict mode would force a
         # null per configured slot on every turn (~50 output tokens of latency).
         "slots": {"type": "array", "items": _obj({"name": {"type": "string", "enum": list(cfg.slots)},
-                                                  "value": {"type": "string"}})},
+                                                  "value": {"type": "string"}}),
+                  "maxItems": len(cfg.slots)},
         "reference": {"anyOf": [_obj({"option": {"type": "integer"}, "spoken": {"type": "string"}}),
                                 {"type": "null"}]},
-        "signals": {"type": "array", "items": signal_items},
-        "extras": {"type": "array", "items": _obj({"key": {"type": "string"}, "value": {"type": "string"}})},
+        "signals": {"type": "array", "items": signal_items,
+                    **({"maxItems": len(cfg.signals)} if cfg.signals else {})},
+        "extras": {"type": "array", "items": _obj({"key": {"type": "string"}, "value": {"type": "string"}}),
+                   "maxItems": _MAX_EXTRAS},
     }
     if cfg.user_states:
         props["user_state"] = _obj({"id": {"type": "string", "enum": [s["id"] for s in cfg.user_states]},
@@ -134,7 +141,7 @@ def build_system_prompt_text(cfg: DialogueActConfig) -> str:
         "- Hindi number words become digits (बाईस → 22).",
         "- For select, set reference.option to the number of the offered option the caller means "
         "(by position, company or role) and reference.spoken to their words; otherwise reference is null.",
-        "- extras: other personal details worth keeping, as key/value text pairs; usually empty.",
+        f"- extras: other personal details worth keeping, as key/value text pairs, at most {_MAX_EXTRAS}; usually empty.",
         "- signals: only from this list, when clearly present: " + (", ".join(cfg.signals) or "none"),
     ]
     if cfg.user_states:

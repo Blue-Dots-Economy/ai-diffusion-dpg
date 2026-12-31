@@ -176,6 +176,7 @@ class OpenAIChatProvider(ChatProviderBase):
         self._retry_on_timeout: bool = bool(config.get("retry_on_timeout", True))
         self._client = openai.OpenAI(**client_kwargs)
         self._async_client = openai.AsyncOpenAI(**client_kwargs)
+        self._temperature: float | None = config.get("temperature")
 
     # ------------------------------------------------------------------
     # Public ChatProviderBase methods (filled in subsequent tasks)
@@ -653,6 +654,8 @@ class OpenAIChatProvider(ChatProviderBase):
             "messages": wire_messages,
             "timeout": self._timeout_s,
         }
+        if self._temperature is not None:
+            wire["temperature"] = self._temperature
 
         # Tools. "none" still sends the definitions: a request whose messages
         # carry tool calls/results must define the tools they name.

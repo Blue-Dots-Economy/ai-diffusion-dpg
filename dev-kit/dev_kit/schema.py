@@ -230,6 +230,10 @@ class AgentConfig(BaseModel):
         default=1500, gt=0,
         description="Budget for a tool pre-dispatched before the main LLM (Spec E §5)",
     )
+    temperature: Optional[float] = Field(
+        default=None, ge=0.0, le=2.0,
+        description="Sampling temperature for the main LLM; None keeps the model default",
+    )
     consent_prompt: str = Field(
         default="",
         description="Message shown to the user when requesting consent. Used when ask_for_consent is True.",
@@ -481,6 +485,10 @@ class NLUProcessorConfig(BaseModel):
         description="Optional map of signal name → signal_type written to the ContextGraph Signal node, e.g. {pay_disappointment: objection}",
     )
     timeout_ms: int = Field(default=2500, gt=0, description="dialogue_act NLU call timeout in ms")
+    temperature: Optional[float] = Field(
+        default=None, ge=0.0, le=2.0,
+        description="Sampling temperature for the NLU call; None inherits agent.temperature",
+    )
     retry_attempts: int = Field(default=2, ge=1, description="dialogue_act NLU total attempts")
     topics: list[str] = Field(default_factory=list, description="Topics for 'ask' / 'request_change' acts")
     signals: list[str] = Field(default_factory=list, description="Signal names NLU may emit")

@@ -473,6 +473,14 @@ FIELD_RULES: dict[str, FieldRule] = {
         category="framework_default_only",
         description="Dialogue-act NLU total attempts.",
     ),
+    "preprocessing.nlu_processor.temperature": FieldRule(
+        category="framework_default_only",
+        description="Sampling temperature for the NLU call; unset inherits agent.temperature.",
+    ),
+    "agent.temperature": FieldRule(
+        category="framework_default_only",
+        description="Sampling temperature for the main LLM; unset keeps the model default.",
+    ),
     "agent.history_turns": FieldRule(
         category="framework_default_only",
         description="Exchanges shown to the main LLM in <recent>; 0 omits it.",
