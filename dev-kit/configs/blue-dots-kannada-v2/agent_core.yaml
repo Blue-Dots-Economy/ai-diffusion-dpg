@@ -932,6 +932,8 @@ preprocessing:
       # One job was read out (here the third row offered); a bare yes selects it.
       - { pending: single_job_offer, caller: "ಹೌದು, ಹೇಳಿ", out: { acts: [select], relation: answers_pending, reference: { option: 3, spoken: "ಹೌದು" } } }
       - { pending: single_job_offer, caller: "ಸರಿ", out: { acts: [select], relation: answers_pending, reference: { option: 1, spoken: "ಸರಿ" } } }
+      - { pending: single_service_offer, caller: "ಹೌದು", out: { acts: [select], relation: answers_pending, reference: { option: 1, spoken: "ಹೌದು" } } }
+      - { pending: single_service_offer, caller: "ಹೌದು, ನನಗೆ ಕೆಲಸ ಬೇಕು", out: { acts: [affirm], relation: answers_other, topic: search } }
       - { pending: submit_confirm, caller: "ಇಲ್ಲ, ಮೂರನೇದು ಹೇಳಿ", out: { acts: [deny, select], relation: answers_pending, reference: { option: 3, spoken: "ಮೂರನೇದು" } } }
       - { pending: age, caller: "ಸ್ಯಾಲರಿ ಎಷ್ಟು ಸಿಗುತ್ತೆ?", out: { acts: [ask], relation: new_topic, topic: salary } }
       # Declining jobs is not a goodbye; `close` would end the call.
@@ -1028,6 +1030,12 @@ preprocessing:
       - { acts: [deny], pending: consent, relation: answers_pending, intent: decline }
       - { acts: [select], pending: select_job, intent: job_pick }
       - { acts: [select], pending: single_job_offer, intent: job_pick }
+      - { acts: [affirm], pending: single_service_offer, topic: search, intent: explore_more }
+      - { acts: [provide_info], pending: single_service_offer, topic: search, intent: explore_more }
+      - { acts: [affirm], pending: select_service, topic: search, intent: explore_more }
+      - { acts: [provide_info], pending: select_service, topic: search, intent: explore_more }
+      - { acts: [select], pending: single_service_offer, intent: service_pick }
+      - { acts: [affirm], pending: single_service_offer, relation: answers_pending, intent: service_pick }
       # "ಇಲ್ಲ" to the one job: show the next ones, never the same one again.
       - { acts: [deny], pending: single_job_offer, relation: answers_pending, intent: explore_more }
       - { acts: [select], pending: submit_confirm, intent: job_pick }
@@ -1548,8 +1556,9 @@ agent_workflow:
     Never promise a call back and do not ask for a time (nothing on this call
     can record it). Thank them and let them go:
       "ಸರಿ, ಪರವಾಗಿಲ್ಲ. ಸಮಯ ಕೊಟ್ಟಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ."
-    Only the `ended` phase can hang up. In any other phase never end a turn on a
-    goodbye or a thank-you alone; ask "ಕಾಲ್ ಇಲ್ಲಿಗೆ ಮುಗಿಸಲಾ?" instead.
+    Only the `ended` phase can hang up, and only the `confirm_close` phase asks
+    whether to end the call. In any other phase never end a turn on a goodbye or
+    a thank-you alone and never ask to end the call; ask this phase's own question.
     This is NOT a do-not-call request: never say "ಇನ್ನು ನಮ್ಮ ಕಡೆಯಿಂದ ಕಾಲ್
     ಬರಲ್ಲ" to them. A caller who asked to be called tomorrow was told exactly
     that (campaign 1, 2 Dec).
@@ -2887,6 +2896,9 @@ agent_workflow:
         their preference have been saved or noted, never say an application has
         been or is being sent, and never promise either is about to happen.
       pending:
+        - id: close_confirm
+          when: [{ field: current_question, operator: contains, value: ["ಕಾಲ್ ಇಲ್ಲಿಗೆ ಮುಗಿಸಲಾ", "ಕಾಲ್ ಮುಗಿಸಲಾ"] }]
+          expects: "ಹೌದು = ಕಾಲ್ ಮುಗಿಸಿ / ಇಲ್ಲ = ಮಾತು ಮುಂದುವರಿಸಿ"
         # #439: after describing one job this phase asks the submit question
         # itself ("ಈ ಜಾಬ್‌ಗೆ ಅರ್ಜಿ ಕಳಿಸ್ಲಾ?"). Under select_job a
         # "ಹಾ, ಕಳಿಸಿ" maps to no act_intents row, derives any_input, stays
@@ -4060,6 +4072,14 @@ agent_workflow:
         been saved or passed on, and never say an application has been or is
         about to be sent.
       pending:
+        - id: close_confirm
+          when: [{ field: current_question, operator: contains, value: ["ಕಾಲ್ ಇಲ್ಲಿಗೆ ಮುಗಿಸಲಾ", "ಕಾಲ್ ಮುಗಿಸಲಾ"] }]
+          expects: "ಹೌದು = ಕಾಲ್ ಮುಗಿಸಿ / ಇಲ್ಲ = ಮಾತು ಮುಂದುವರಿಸಿ"
+        - id: single_service_offer
+          when: [{ field: current_question, operator: contains, value: ["ಮುಂದುವರಿಯೋಣವಾ", "ಮುಂದುವರಿಯೋಣ"] }]
+          expects: "ಈಗ ಹೇಳಿದ ಒಂದೇ ಸಂಸ್ಥೆ ಬಗ್ಗೆ ಮುಂದುವರಿಯೋಕೆ ಹೌದು/ಇಲ್ಲ. ಹೌದು = ಆ ಸಂಸ್ಥೆ ಆಯ್ಕೆ: select, with the option number of the organisation named in the last reply"
+          options_from: { tool: fetch_services, fields: [organisation_name], id_field: item_id }
+          resolves_to: selected_service_item_id
         - id: select_service
           expects: "ಹೇಳಿದ ಸಂಸ್ಥೆಗಳಲ್ಲಿ ಒಂದು, ಅಥವಾ ಜಾಬ್‌ಗಳಿಗೆ ವಾಪಸ್"
           options_from: { tool: fetch_services, fields: [organisation_name], id_field: item_id }
@@ -4075,6 +4095,7 @@ agent_workflow:
           next_subagent_id: ended
         - intent: termination_blocked
           next_subagent_id: confirm_close
+          session_writes: { close_return_to: service_match }
         - intent: update_profile_request
           conditions:
             - { field: profile_item_id, operator: not_eq, value: "" }
@@ -4204,6 +4225,7 @@ agent_workflow:
           next_subagent_id: ended
         - intent: termination_blocked
           next_subagent_id: confirm_close
+          session_writes: { close_return_to: connect_confirm }
         - intent: service_pick
           next_subagent_id: connect_confirm
         - intent: explore_more
@@ -4276,6 +4298,12 @@ agent_workflow:
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: consent }], next_subagent_id: consent }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: apply_confirm }], next_subagent_id: apply_confirm }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: clarification }], next_subagent_id: clarification }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: consent_reask }], next_subagent_id: consent_reask }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: trade_ask }], next_subagent_id: trade_ask }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: profile_update }], next_subagent_id: profile_update }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: profile_update_confirm }], next_subagent_id: profile_update_confirm }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: service_match }], next_subagent_id: service_match }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: connect_confirm }], next_subagent_id: connect_confirm }
         # Any other answer ("ಇಲ್ಲ", a question, a detail): back to where the caller was.
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
@@ -4286,6 +4314,12 @@ agent_workflow:
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: consent }], next_subagent_id: consent }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: apply_confirm }], next_subagent_id: apply_confirm }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: clarification }], next_subagent_id: clarification }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: consent_reask }], next_subagent_id: consent_reask }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: trade_ask }], next_subagent_id: trade_ask }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: profile_update }], next_subagent_id: profile_update }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: profile_update_confirm }], next_subagent_id: profile_update_confirm }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: service_match }], next_subagent_id: service_match }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: connect_confirm }], next_subagent_id: connect_confirm }
         - intent: "*"
           next_subagent_id: opening
     # ─────────────────────────────────────────────────────────────
@@ -4343,6 +4377,12 @@ agent_workflow:
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: consent }], next_subagent_id: consent }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: apply_confirm }], next_subagent_id: apply_confirm }
         - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: clarification }], next_subagent_id: clarification }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: consent_reask }], next_subagent_id: consent_reask }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: trade_ask }], next_subagent_id: trade_ask }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: profile_update }], next_subagent_id: profile_update }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: profile_update_confirm }], next_subagent_id: profile_update_confirm }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: service_match }], next_subagent_id: service_match }
+        - { intent: close_declined, conditions: [{ field: close_return_to, operator: eq, value: connect_confirm }], next_subagent_id: connect_confirm }
         # Any other answer ("ಇಲ್ಲ", a question, a detail): back to where the caller was.
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: opening }], next_subagent_id: opening }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: age_check }], next_subagent_id: age_check }
@@ -4353,6 +4393,12 @@ agent_workflow:
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: consent }], next_subagent_id: consent }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: apply_confirm }], next_subagent_id: apply_confirm }
         - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: clarification }], next_subagent_id: clarification }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: consent_reask }], next_subagent_id: consent_reask }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: trade_ask }], next_subagent_id: trade_ask }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: profile_update }], next_subagent_id: profile_update }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: profile_update_confirm }], next_subagent_id: profile_update_confirm }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: service_match }], next_subagent_id: service_match }
+        - { intent: "*", conditions: [{ field: close_return_to, operator: eq, value: connect_confirm }], next_subagent_id: connect_confirm }
         - intent: "*"
           next_subagent_id: opening
     - id: ended

@@ -14,7 +14,8 @@ from src.schema.config import MergedConfig
 from src.tool_registry import ToolRegistry
 from src.understanding.config import DialogueActConfig
 from src.understanding.models import DialogueActResult
-from src.understanding.postprocess import derive_intent
+from src.understanding.pending import PendingResolver
+from src.understanding.postprocess import derive_intent, gate_passes
 from src.workflow_loader import AgentWorkflowLoader
 from tests.test_stream_turn import _make_agent_core
 
@@ -91,3 +92,78 @@ def test_only_closing_phases_get_the_goodbye_policy(loaded):
     allow = set(cfg["conversation"]["session_end_eval"]["subagents"])
     assert "job_match" not in allow
     assert "profile_update" not in allow
+
+
+def _pending(wf, sid, question):
+    pending = PendingResolver(wf).resolve(sid, {"current_question": question})
+    return pending.id if pending else None
+
+
+def _routed(wf, sid, state, intent):
+    return _make_agent_core(workflow=wf)._resolve_next_subagent(
+        current_subagent=wf.subagents[sid],
+        nlu_result=NLUResult(intent=intent, entities={}, confidence=1.0),
+        session=state)
+
+
+@pytest.mark.parametrize("sid", ["job_match", "service_match"])
+def test_yes_to_a_phase_asking_to_close_ends_the_call(loaded, sid):
+    _, wf, da = loaded
+    pending = _pending(wf, sid, "ಕಾಲ್ ಇಲ್ಲಿಗೆ ಮುಗಿಸಲಾ?")
+    assert pending == "close_confirm"
+    state = {"current_question": "ಕಾಲ್ ಇಲ್ಲಿಗೆ ಮುಗಿಸಲಾ?"}
+    gate_ok = gate_passes(da, pending, state)
+    intent = _intent(da, ["affirm"], pending, gate_ok=gate_ok)
+    assert intent == "termination_intent"
+    assert _route(wf, sid, state, intent) == "ended"
+
+
+def test_goodbye_policy_leaves_the_close_question_to_confirm_close(loaded):
+    cfg, _, _ = loaded
+    prompt = cfg["agent_workflow"]["agent_system_prompt"]
+    assert "only the `confirm_close` phase asks" in prompt
+    assert 'ask "ಕಾಲ್ ಇಲ್ಲಿಗೆ ಮುಗಿಸಲಾ?" instead' not in prompt
+
+
+@pytest.mark.parametrize("sid", ["service_match", "connect_confirm"])
+def test_no_to_closing_returns_to_the_service_phase(loaded, sid):
+    _, wf, _ = loaded
+    target, rule = _routed(wf, sid, {}, "termination_blocked")
+    assert target == "confirm_close"
+    assert rule.session_writes == {"close_return_to": sid}
+    state = {"close_return_to": sid}
+    assert _route(wf, "confirm_close", state, "any_input") == sid
+    assert _route(wf, "confirm_close", state, "close_declined") == sid
+
+
+def test_every_close_return_target_has_a_way_back(loaded):
+    _, wf, _ = loaded
+    targets = {rule.session_writes["close_return_to"]
+               for sub in wf.subagents.values() for rule in sub.routing
+               if rule.session_writes and "close_return_to" in rule.session_writes}
+    for phase in ("confirm_close", "handoff"):
+        for target in targets:
+            state = {"close_return_to": target}
+            assert _route(wf, phase, state, "any_input") == target, (phase, target)
+            assert _route(wf, phase, state, "close_declined") == target, (phase, target)
+
+
+def test_yes_to_one_organisation_picks_it(loaded):
+    _, wf, da = loaded
+    pending = _pending(wf, "service_match", "ಟ್ರೇನ್ ಟ್ರಸ್ಟ್ ಅಂತ ಒಂದು ಸಂಸ್ಥೆ ಇದೆ. ಇದರ ಬಗ್ಗೆ ಮುಂದುವರಿಯೋಣವಾ?")
+    assert pending == "single_service_offer"
+    select = DialogueActResult(acts=("select",), relation="answers_pending")
+    assert derive_intent(select, pending, da, gate_ok=False, resolved=True)[0] == "service_pick"
+    assert _intent(da, ["affirm"], pending) == "service_pick"
+    assert _route(wf, "service_match", {"profile_item_id": "p1"}, "service_pick") == "connect_confirm"
+
+
+@pytest.mark.parametrize("question", ["ಇದರ ಬಗ್ಗೆ ಮುಂದುವರಿಯೋಣವಾ?", "ಇವುಗಳಲ್ಲಿ ಯಾವುದರ ಬಗ್ಗೆ ಮಾತಾಡೋಣ?"])
+@pytest.mark.parametrize("acts", [["affirm"], ["provide_info"]])
+def test_asking_for_work_in_training_goes_to_jobs(loaded, question, acts):
+    _, wf, da = loaded
+    pending = _pending(wf, "service_match", question)
+    result = DialogueActResult(acts=tuple(acts), relation="answers_other", topic="search")
+    intent = derive_intent(result, pending, da, gate_ok=False, resolved=False)[0]
+    assert intent == "explore_more"
+    assert _route(wf, "service_match", {}, intent) == "job_match"
