@@ -56,7 +56,7 @@ def test_ok_thanks_at_confirm_close_reaches_ended(loaded):
     assert _route(wf, "confirm_close", state, "termination_intent") == "ended"
 
 
-@pytest.mark.parametrize("pending", ["wants_services", "more_jobs_offer"])
+@pytest.mark.parametrize("pending", ["wants_services", "more_jobs_offer", "offer_other_city"])
 def test_thanks_to_an_offer_asks_to_close(loaded, pending):
     _, _, da = loaded
     assert _intent(da, ["acknowledge"], pending) == "termination_blocked"

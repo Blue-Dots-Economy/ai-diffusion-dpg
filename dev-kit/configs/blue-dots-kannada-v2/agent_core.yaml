@@ -1011,6 +1011,7 @@ preprocessing:
       # one question instead of offering again.
       - { acts: [acknowledge], pending: wants_services, intent: termination_blocked }
       - { acts: [acknowledge], pending: more_jobs_offer, intent: termination_blocked }
+      - { acts: [acknowledge], pending: offer_other_city, intent: termination_blocked }
       - { acts: [acknowledge], pending: select_service, intent: termination_blocked }
       # A bare "no" to "still looking for <trade> in your saved town?" means the
       # offer does not fit, not "change my details": it used to derive
