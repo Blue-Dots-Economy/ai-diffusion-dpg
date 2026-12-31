@@ -167,3 +167,28 @@ def test_asking_for_work_in_training_goes_to_jobs(loaded, question, acts):
     intent = derive_intent(result, pending, da, gate_ok=False, resolved=False)[0]
     assert intent == "explore_more"
     assert _route(wf, "service_match", {}, intent) == "job_match"
+
+
+_ONE_ORG = "ಟ್ರೇನ್ ಟ್ರಸ್ಟ್ ಅಂತ ಒಂದು ಸಂಸ್ಥೆ ಇದೆ. ಇದರ ಬಗ್ಗೆ ಮುಂದುವರಿಯೋಣವಾ?"
+_TWO_ORGS = "ಇವುಗಳಲ್ಲಿ ಯಾವುದರ ಬಗ್ಗೆ ಮಾತಾಡೋಣ?"
+
+
+@pytest.mark.parametrize("question", [_ONE_ORG, _TWO_ORGS])
+@pytest.mark.parametrize("acts,topic,intent,target", [
+    (["acknowledge"], None, "termination_blocked", "confirm_close"),
+    (["deny"], None, "explore_more", "job_match"),
+    (["deny", "close"], None, "termination_blocked", "confirm_close"),
+    (["deny", "request_change"], "services", "services_request", "service_match"),
+])
+def test_thanks_or_no_to_training_never_repeats_the_offer(loaded, question, acts, topic, intent, target):
+    _, wf, da = loaded
+    pending = _pending(wf, "service_match", question)
+    result = DialogueActResult(acts=tuple(acts), relation="answers_pending", topic=topic)
+    derived = derive_intent(result, pending, da, gate_ok=gate_passes(da, pending, {}), resolved=False)[0]
+    assert derived == intent
+    assert _route(wf, "service_match", {}, derived) == target
+
+
+def test_yes_with_thanks_to_one_organisation_is_still_a_yes(loaded):
+    _, wf, da = loaded
+    assert _intent(da, ["affirm", "acknowledge"], _pending(wf, "service_match", _ONE_ORG)) == "service_pick"
