@@ -1005,12 +1005,15 @@ preprocessing:
       - { pending: what_to_change, caller: "ಬಿಡಿ", out: { acts: [deny], relation: answers_pending } }
       - { pending: what_to_change, caller: "ಏನೂ ಬದಲಾಯಿಸೋದು ಬೇಡ", out: { acts: [deny], relation: answers_pending } }
     act_intents:
+      - { acts: [affirm], pending: wants_services, topic: search, intent: explore_more }
+      - { acts: [provide_info], pending: wants_services, topic: search, intent: explore_more }
       - { acts: [affirm], pending: wants_services, relation: answers_pending, intent: services_request }
       - { acts: [deny], pending: wants_services, relation: answers_pending, intent: services_declined }
       # A bare thanks to an offer is a leave-taking, not an answer: ask confirm_close's
       # one question instead of offering again.
       - { acts: [acknowledge], pending: wants_services, intent: termination_blocked }
       - { acts: [acknowledge], pending: more_jobs_offer, intent: termination_blocked }
+      - { acts: [acknowledge], pending: offer_other_city, intent: termination_blocked }
       - { acts: [acknowledge], pending: select_service, intent: termination_blocked }
       # A bare "no" to "still looking for <trade> in your saved town?" means the
       # offer does not fit, not "change my details": it used to derive
@@ -1057,6 +1060,14 @@ preprocessing:
       # "ಇಲ್ಲ, ಬೇರೆ ಯಾವುದಾದ್ರೂ ತೋರಿಸಿ" refuses this job and asks for another: explore, not a bare decline.
       - { acts: [deny, request_change], pending: submit_confirm, intent: explore_more }
       - { acts: [deny], pending: submit_confirm, relation: answers_pending, intent: decline }
+      # An affirm that also asks / requests something is not a bare yes: keep the
+      # call (close_declined, routed back by confirm_close) before the confirming rows below. relation answers_pending
+      # and unclear cover a bare "ಸರಿ" the model mis-labels; new_topic and
+      # answers_other never confirm.
+      - { acts: [affirm, ask], pending: close_confirm, intent: close_declined }
+      - { acts: [affirm, request_change], pending: close_confirm, intent: close_declined }
+      - { acts: [affirm], pending: close_confirm, relation: answers_pending, intent: termination_intent, gated: true }
+      - { acts: [affirm], pending: close_confirm, relation: unclear, intent: termination_intent, gated: true }
       - { acts: [request_change], topic: search, intent: explore_more }
       - { acts: [ask], topic: search, intent: explore_more }
       - { acts: [request_change], topic: services, intent: services_request }
@@ -1074,14 +1085,6 @@ preprocessing:
       # above and lands here, so routing can ask confirm_close's one question
       # instead of letting the phase write a goodbye that never hangs up.
       - { acts: [close], intent: termination_blocked }
-      # An affirm that also asks / requests something is not a bare yes: keep the
-      # call (close_declined, routed back by confirm_close) before the confirming rows below. relation answers_pending
-      # and unclear cover a bare "ಸರಿ" the model mis-labels; new_topic and
-      # answers_other never confirm.
-      - { acts: [affirm, ask], pending: close_confirm, intent: close_declined }
-      - { acts: [affirm, request_change], pending: close_confirm, intent: close_declined }
-      - { acts: [affirm], pending: close_confirm, relation: answers_pending, intent: termination_intent, gated: true }
-      - { acts: [affirm], pending: close_confirm, relation: unclear, intent: termination_intent, gated: true }
       - { acts: [deny], pending: closing_offer, intent: termination_intent, gated: true }
       # "ಸರಿ ಧನ್ಯವಾದ" / "ಧನ್ಯವಾದ" after "end the call?" or "anything else?" is
       # read as acknowledge, which matched no row: the call went back to the

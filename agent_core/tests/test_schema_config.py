@@ -1158,3 +1158,17 @@ def test_load_time_and_runtime_protected_sets_agree():
         with pytest.raises(ValueError, match="protected"):
             MergedConfig.validate_full(bad)
     assert "user_storage_mode" in runtime
+
+
+def test_nlu_strict_output_defaults_on_and_can_be_turned_off():
+    assert MergedConfig.validate_full(_minimal_valid_config()).preprocessing.nlu_processor.strict_output is True
+    config = _minimal_valid_config()
+    config["preprocessing"]["nlu_processor"]["strict_output"] = False
+    assert MergedConfig.validate_full(config).preprocessing.nlu_processor.strict_output is False
+
+
+def test_rejects_non_boolean_nlu_strict_output():
+    config = _minimal_valid_config()
+    config["preprocessing"]["nlu_processor"]["strict_output"] = "sometimes"
+    with pytest.raises(ValidationError):
+        MergedConfig.validate_full(config)

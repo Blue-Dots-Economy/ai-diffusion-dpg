@@ -477,6 +477,10 @@ FIELD_RULES: dict[str, FieldRule] = {
         category="framework_default_only",
         description="Sampling temperature for the NLU call; unset inherits agent.temperature.",
     ),
+    "preprocessing.nlu_processor.strict_output": FieldRule(
+        category="framework_default_only",
+        description="Require every NLU output key; false requires only acts and relation.",
+    ),
     "agent.temperature": FieldRule(
         category="framework_default_only",
         description="Sampling temperature for the main LLM; unset keeps the model default.",

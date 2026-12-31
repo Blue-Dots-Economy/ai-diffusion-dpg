@@ -7,8 +7,9 @@ from src.understanding.dialogue_act_nlu import DialogueActNLU, build_output_sche
 from src.understanding.models import ACTS
 
 
-def _cfg():
+def _cfg(**extra):
     return DialogueActConfig.from_config({"preprocessing": {"nlu_processor": {
+        **extra,
         "topics": ["salary"], "signals": ["pay_disappointment"],
         "slots": {"age": {"type": "int", "min": 14, "max": 80, "description": "उम्र"},
                   "consent": {"type": "enum", "values": ["granted", "declined"]},
@@ -131,3 +132,30 @@ def test_classify_empty_message_skips_llm():
     provider = MagicMock()
     result, reason, _ = DialogueActNLU(_cfg(), provider).classify("")
     assert reason == "empty_input" and provider.call.call_count == 0
+
+
+def test_non_strict_schema_requires_only_acts_and_relation():
+    schema = build_output_schema(_cfg(strict_output=False))
+    assert schema["required"] == ["acts", "relation"]
+    assert set(schema["properties"]) == set(build_output_schema(_cfg())["properties"])
+    assert schema["properties"]["slots"]["items"]["required"] == ["name", "value"]
+
+
+def test_strict_output_defaults_on():
+    assert _cfg().strict_output is True
+    assert build_output_schema(_cfg())["required"] == list(build_output_schema(_cfg())["properties"])
+
+
+def test_classify_non_strict_sends_non_strict_format_and_accepts_a_short_answer():
+    provider = MagicMock()
+    provider.call.return_value = _resp({"acts": ["provide_info"], "relation": "answers_pending",
+                                        "slots": [{"name": "trade", "value": "Welder"}]})
+    nlu = DialogueActNLU(_cfg(strict_output=False), provider)
+    result, reason, _ = nlu.classify("<frame>...</frame>")
+    assert reason is None
+    assert result.slots["trade"] == "Welder"
+    assert result.topic is None
+    assert result.extras == ()
+    req = provider.call.call_args.args[0]
+    assert req.output_format.strict is False
+    assert req.output_format.schema["required"] == ["acts", "relation"]
