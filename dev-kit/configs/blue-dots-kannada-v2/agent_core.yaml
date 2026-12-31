@@ -871,6 +871,7 @@ preprocessing:
     provider: openai
     model: gemma-4-26b-a4b
     temperature: 0
+    strict_output: false
     user_state_confidence_threshold: 0.4
 
     signal_intents:

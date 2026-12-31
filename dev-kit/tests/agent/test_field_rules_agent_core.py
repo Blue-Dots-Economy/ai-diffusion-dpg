@@ -68,6 +68,7 @@ EXPECTED_PATHS = {
     "preprocessing.nlu_processor.retry_attempts",
     "preprocessing.nlu_processor.history_turns",
     "preprocessing.nlu_processor.temperature",
+    "preprocessing.nlu_processor.strict_output",
     "agent.temperature",
     "entity_to_profile_field",
     "hitl.response_message",

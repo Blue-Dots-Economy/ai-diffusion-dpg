@@ -306,6 +306,7 @@ class NLUProcessorSection(BaseModel):
     abandons_offered_acts: list[str] = Field(default_factory=list)
     off_track: OffTrackConfig = Field(default_factory=OffTrackConfig)
     temperature: Optional[float] = Field(None, ge=0, le=2)
+    strict_output: bool = True
 
     @model_validator(mode="after")
     def model_must_match_helper_provider(self) -> "NLUProcessorSection":

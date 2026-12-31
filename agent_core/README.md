@@ -382,6 +382,7 @@ Config is loaded at startup from two YAML files: `config/dpg.yaml` (framework de
 | `preprocessing.nlu_processor.model` / `slots` / `act_intents` / `topics` / `signals` / `signal_intents` / `termination_gate` / `examples` / `off_track` | Dialogue-act NLU config |
 | `preprocessing.nlu_processor.user_state_confidence_threshold` | Sticky fallback for the user-state classifier |
 | `preprocessing.nlu_processor.temperature` | Sampling temperature for the NLU call (0–2). Unset inherits `agent.temperature` |
+| `preprocessing.nlu_processor.strict_output` | `true` (default) requires every key of the NLU answer, as OpenAI strict mode needs. `false` requires only `acts` and `relation` and sends the schema non-strict, for models that pad a forced answer to the token cap (Gemma on vLLM) |
 
 ### Agent workflow (subagents)
 
