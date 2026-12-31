@@ -43,6 +43,9 @@ agent:
   # are the same server, so there is no real fallback during the trial.
   primary_model: gemma-4-26b-a4b
   fallback_model: gemma-4-26b-a4b
+  # Low, because Gemma's default gave unreadable NLU answers and repeated replies
+  # (test calls, 31 Dec). Not for the OpenAI pairing: its fallback may reject it.
+  temperature: 0.3
   # OFF, deliberately. This gate intercepts turns 1 and 2 in the
   # orchestrator, BEFORE the workflow runs — the LLM is never called and no
   # subagent sees those turns. That made consent impossible to sequence
@@ -867,6 +870,7 @@ preprocessing:
     # the configuration the journey was validated on.
     provider: openai
     model: gemma-4-26b-a4b
+    temperature: 0
     user_state_confidence_threshold: 0.4
 
     signal_intents:

@@ -142,6 +142,9 @@ curl -N localhost:8008/v1/chat/completions \
 `bluedots-model-proxy` server. The `blue-dots-kannada-v2` config on this branch
 names the Gemma model everywhere, so use the two together.
 
+`DPG_IMAGE_TAG` must be an image built after #569 merged (31 Dec 2026). Older
+images do not send the `temperature` values this config sets.
+
 The server needs a context of at least 20,000 tokens (32,768 recommended). At
 8,192 the job search step is rejected before the caller says anything.
 
