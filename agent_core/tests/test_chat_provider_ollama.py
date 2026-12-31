@@ -654,3 +654,19 @@ class TestFactory:
         }
         with pytest.raises(ProviderConfigError, match="'anthropic', 'openai', 'ollama'"):
             build_chat_provider(cfg)
+
+
+class TestTemperature:
+    def _req(self) -> ChatRequest:
+        return ChatRequest(messages=[Message(role="user", content=[TextBlock(text="hi")])])
+
+    def test_native_wire_sends_temperature_in_options(self):
+        assert _make_provider(temperature=0.0)._to_wire(self._req())["options"]["temperature"] == 0.0
+
+    def test_openai_wire_sends_temperature(self):
+        assert _make_provider(temperature=0.2)._to_wire_openai(self._req())["temperature"] == 0.2
+
+    def test_unset_temperature_is_not_sent(self):
+        p = _make_provider()
+        assert "temperature" not in p._to_wire(self._req())["options"]
+        assert "temperature" not in p._to_wire_openai(self._req())

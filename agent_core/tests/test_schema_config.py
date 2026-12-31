@@ -234,6 +234,30 @@ def test_rejects_non_positive_timeout():
         MergedConfig.validate_full(config)
 
 
+def test_accepts_agent_and_nlu_temperature():
+    config = _minimal_valid_config()
+    config["agent"]["temperature"] = 0.3
+    config["preprocessing"]["nlu_processor"]["temperature"] = 0
+    merged = MergedConfig.validate_full(config)
+    assert merged.agent.temperature == 0.3
+    assert merged.preprocessing.nlu_processor.temperature == 0
+
+
+def test_temperature_defaults_to_unset():
+    merged = MergedConfig.validate_full(_minimal_valid_config())
+    assert merged.agent.temperature is None
+    assert merged.preprocessing.nlu_processor.temperature is None
+
+
+@pytest.mark.parametrize("path,value", [("agent", -0.1), ("agent", 2.5), ("nlu", -1), ("nlu", 3)])
+def test_rejects_out_of_range_temperature(path, value):
+    config = _minimal_valid_config()
+    target = config["agent"] if path == "agent" else config["preprocessing"]["nlu_processor"]
+    target["temperature"] = value
+    with pytest.raises(ValidationError):
+        MergedConfig.validate_full(config)
+
+
 def test_rejects_out_of_range_confidence():
     config = _minimal_valid_config()
     config["preprocessing"]["nlu_processor"]["user_state_confidence_threshold"] = 1.5

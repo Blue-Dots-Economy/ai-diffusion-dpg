@@ -512,3 +512,15 @@ class TestGoogleStream:
             async for token in provider.stream(req):
                 tokens.append(token)
         assert tokens == ["Potentially copyrighted "]
+
+
+def test_configured_temperature_is_sent(_google_env, base_config):
+    with patch("src.chat_provider.google_provider.genai.Client"):
+        p = GoogleChatProvider({**base_config, "temperature": 0.0})
+    _, kwargs = p._to_wire(ChatRequest(messages=[Message(role="user", content=[TextBlock(text="hi")])]))
+    assert kwargs["temperature"] == 0.0
+
+
+def test_unset_temperature_is_not_sent(provider):
+    _, kwargs = provider._to_wire(ChatRequest(messages=[Message(role="user", content=[TextBlock(text="hi")])]))
+    assert "temperature" not in kwargs

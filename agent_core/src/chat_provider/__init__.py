@@ -72,8 +72,8 @@ def build_chat_provider(agent_config: dict) -> ChatProviderBase:
         agent_config: the `agent.*` sub-tree of the merged YAML config.
             Required keys: primary_model, timeout_ms, retry_attempts.
             Optional keys: provider (default 'anthropic'),
-            retry_backoff_seconds, features.{prompt_cache, streaming,
-            image_input}.
+            retry_backoff_seconds, temperature (absent keeps the model
+            default), features.{prompt_cache, streaming, image_input}.
 
     Returns:
         ChatProviderBase: the concrete provider chosen by

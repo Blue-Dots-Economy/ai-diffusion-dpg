@@ -167,6 +167,7 @@ class AnthropicChatProvider(ChatProviderBase):
         self._retry_on_timeout: bool = bool(config.get("retry_on_timeout", True))
         self._client = anthropic.Anthropic(**client_kwargs)
         self._async_client = anthropic.AsyncAnthropic(**client_kwargs)
+        self._temperature: float | None = config.get("temperature")
 
     # ------------------------------------------------------------------
     # Public ChatProviderBase methods (filled in subsequent tasks)
@@ -628,6 +629,8 @@ class AnthropicChatProvider(ChatProviderBase):
             "messages": [self._message_to_wire(m) for m in request.messages],
             "timeout": self._timeout_s,
         }
+        if self._temperature is not None:
+            wire["temperature"] = self._temperature
 
         if request.system is not None:
             wire["system"] = [
