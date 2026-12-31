@@ -153,7 +153,9 @@ def test_classify_non_strict_sends_non_strict_format_and_accepts_a_short_answer(
     nlu = DialogueActNLU(_cfg(strict_output=False), provider)
     result, reason, _ = nlu.classify("<frame>...</frame>")
     assert reason is None
-    assert result.slots["trade"] == "Welder" and result.topic is None and result.extras == ()
+    assert result.slots["trade"] == "Welder"
+    assert result.topic is None
+    assert result.extras == ()
     req = provider.call.call_args.args[0]
     assert req.output_format.strict is False
     assert req.output_format.schema["required"] == ["acts", "relation"]
