@@ -192,3 +192,12 @@ def test_thanks_or_no_to_training_never_repeats_the_offer(loaded, question, acts
 def test_yes_with_thanks_to_one_organisation_is_still_a_yes(loaded):
     _, wf, da = loaded
     assert _intent(da, ["affirm", "acknowledge"], _pending(wf, "service_match", _ONE_ORG)) == "service_pick"
+
+
+@pytest.mark.parametrize("topic", [None, "services", "search"])
+def test_yes_to_end_the_call_ends_it_whatever_the_topic(loaded, topic):
+    _, wf, da = loaded
+    result = DialogueActResult(acts=("affirm",), relation="answers_pending", topic=topic)
+    intent = derive_intent(result, "close_confirm", da, gate_ok=True, resolved=False)[0]
+    assert intent == "termination_intent"
+    assert _route(wf, "confirm_close", {"close_return_to": "job_match"}, intent) == "ended"
