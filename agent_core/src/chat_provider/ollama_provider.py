@@ -168,7 +168,6 @@ class OllamaChatProvider(ChatProviderBase):
         self._primary_model: str = primary_model
         self._base_url: str = base_url.rstrip("/")  # Remove trailing slash
         self._timeout_s: float = config["timeout_ms"] / 1000
-        self._temperature: float | None = config.get("temperature")
         self._max_attempts: int = max(1, config["retry_attempts"])
         self._backoff_seconds: list[float] = config.get(
             "retry_backoff_seconds", [0, 0.5, 1.0]
@@ -190,6 +189,7 @@ class OllamaChatProvider(ChatProviderBase):
         # When OLLAMA_API_KEY is set, switch to cloud mode using the openai
         # SDK pointed at the Ollama-hosted OpenAI-compatible endpoint.
         api_key = os.environ.get("OLLAMA_API_KEY", "")
+        self._temperature: float | None = config.get("temperature")
 
         if api_key:
             # Cloud mode: use the openai SDK with API key auth.

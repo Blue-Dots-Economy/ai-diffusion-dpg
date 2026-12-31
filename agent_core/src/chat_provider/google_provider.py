@@ -166,7 +166,6 @@ class GoogleChatProvider(ChatProviderBase):
 
         self._primary_model: str = primary_model
         self._timeout_s: float = config["timeout_ms"] / 1000
-        self._temperature: float | None = config.get("temperature")
         self._max_attempts: int = max(1, config["retry_attempts"])
         self._backoff_seconds: list[float] = config.get(
             "retry_backoff_seconds", [0, 0.5, 1.0]
@@ -208,6 +207,7 @@ class GoogleChatProvider(ChatProviderBase):
         # Cache state for prompt caching (maps content hash → cache name).
         self._cache_name: str | None = None
         self._cache_content_hash: str | None = None
+        self._temperature: float | None = config.get("temperature")
 
     # ------------------------------------------------------------------
     # Public ChatProviderBase methods

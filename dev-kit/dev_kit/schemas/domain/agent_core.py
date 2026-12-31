@@ -293,7 +293,6 @@ class NLUProcessorSection(BaseModel):
     signal_intents: dict[str, str] = Field(default_factory=dict)
     log_raw_response: bool = False   # opt-in raw NLU response log; off by default (PII)
     timeout_ms: int = Field(default=2500, gt=0)
-    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     retry_attempts: int = Field(default=2, ge=1)
     history_turns: int = Field(default=2, ge=0)
     topics: list[str] = Field(default_factory=list)
@@ -306,6 +305,7 @@ class NLUProcessorSection(BaseModel):
     # Mirrors agent_core/src/schema/config.py.
     abandons_offered_acts: list[str] = Field(default_factory=list)
     off_track: OffTrackConfig = Field(default_factory=OffTrackConfig)
+    temperature: Optional[float] = Field(None, ge=0, le=2)
 
     @model_validator(mode="after")
     def model_must_match_helper_provider(self) -> "NLUProcessorSection":

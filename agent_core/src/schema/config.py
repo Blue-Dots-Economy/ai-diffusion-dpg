@@ -690,7 +690,6 @@ class NLUProcessorConfig(BaseModel):
     log_raw_response: bool = False
     # NLU dialogue-acts spec §7.1, §9.1.
     timeout_ms: int = Field(default=2500, gt=0)
-    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     retry_attempts: int = Field(default=2, ge=1)
     history_turns: int = Field(default=2, ge=0)
     topics: list[str] = Field(default_factory=list)
@@ -703,6 +702,7 @@ class NLUProcessorConfig(BaseModel):
     # Acts after which the offered list is no longer on offer.
     abandons_offered_acts: list[str] = Field(default_factory=list)
     off_track: OffTrackConfig = Field(default_factory=OffTrackConfig)
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
 
 
 class PreprocessingConfig(BaseModel):

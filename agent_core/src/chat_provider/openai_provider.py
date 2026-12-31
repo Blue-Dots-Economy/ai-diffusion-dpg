@@ -153,7 +153,6 @@ class OpenAIChatProvider(ChatProviderBase):
 
         self._primary_model: str = primary_model
         self._timeout_s: float = config["timeout_ms"] / 1000
-        self._temperature: float | None = config.get("temperature")
         self._max_attempts: int = max(1, config["retry_attempts"])
         self._backoff_seconds: list[float] = config.get(
             "retry_backoff_seconds", [0, 0.5, 1.0]
@@ -177,6 +176,7 @@ class OpenAIChatProvider(ChatProviderBase):
         self._retry_on_timeout: bool = bool(config.get("retry_on_timeout", True))
         self._client = openai.OpenAI(**client_kwargs)
         self._async_client = openai.AsyncOpenAI(**client_kwargs)
+        self._temperature: float | None = config.get("temperature")
 
     # ------------------------------------------------------------------
     # Public ChatProviderBase methods (filled in subsequent tasks)
