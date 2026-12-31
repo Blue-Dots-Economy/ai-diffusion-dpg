@@ -502,7 +502,7 @@ connectors:
           out a row you already fetched and have not yet offered is not
           describing from memory, and needs no second search.
         on_empty: >
-          ಸಧ್ಯಕ್ಕೆ ಇದರಲ್ಲಿ ನಿಮಗೆ ಯಾವುದೇ ಜಾಬ್ ಸಿಗ್ತಿಲ್ಲ. ಹತ್ತಿರದ ಊರಲ್ಲಿ
+          ಸಧ್ಯಕ್ಕೆ <their work> ಜಾಬ್ <place> ಕಡೆ ಸಿಗ್ತಿಲ್ಲ. ಹತ್ತಿರದ ಊರಲ್ಲಿ
           ನೋಡ್ಲಾ, ಬೇರೆ ಕೆಲಸದಲ್ಲಿ ನೋಡ್ಲಾ, ಅಥವಾ ಟ್ರೈನಿಂಗ್ ಥರದ ಸಹಾಯ ಬೇಕಾ?
         on_failure: >
           ಕ್ಷಮಿಸಿ, ಈಗ ಜಾಬ್‌ಗಳ ಮಾಹಿತಿ ಸಿಗ್ತಿಲ್ಲ.
@@ -1007,6 +1007,7 @@ preprocessing:
       # one question instead of offering again.
       - { acts: [acknowledge], pending: wants_services, intent: termination_blocked }
       - { acts: [acknowledge], pending: more_jobs_offer, intent: termination_blocked }
+      - { acts: [acknowledge], pending: select_service, intent: termination_blocked }
       # A bare "no" to "still looking for <trade> in your saved town?" means the
       # offer does not fit, not "change my details": it used to derive
       # update_profile_request, which sent callers without consent on file into
@@ -1547,6 +1548,8 @@ agent_workflow:
     Never promise a call back and do not ask for a time (nothing on this call
     can record it). Thank them and let them go:
       "ಸರಿ, ಪರವಾಗಿಲ್ಲ. ಸಮಯ ಕೊಟ್ಟಿದ್ದಕ್ಕೆ ಧನ್ಯವಾದ."
+    Only the `ended` phase can hang up. In any other phase never end a turn on a
+    goodbye or a thank-you alone; ask "ಕಾಲ್ ಇಲ್ಲಿಗೆ ಮುಗಿಸಲಾ?" instead.
     This is NOT a do-not-call request: never say "ಇನ್ನು ನಮ್ಮ ಕಡೆಯಿಂದ ಕಾಲ್
     ಬರಲ್ಲ" to them. A caller who asked to be called tomorrow was told exactly
     that (campaign 1, 2 Dec).
@@ -2758,8 +2761,10 @@ agent_workflow:
         so present the next set. Never re-present a declined job.
 
         **1 — nothing survives step 1** (empty, or every row unusable):
-          "ಸಧ್ಯಕ್ಕೆ ಇದರಲ್ಲಿ ನಿಮಗೆ ಯಾವುದೇ ಜಾಬ್ ಸಿಗ್ತಿಲ್ಲ. ಬೇರೆ ಊರಲ್ಲಿ ನೋಡ್ಲಾ,
+          "ಸಧ್ಯಕ್ಕೆ <their work> ಜಾಬ್ <place> ಕಡೆ ಸಿಗ್ತಿಲ್ಲ. ಬೇರೆ ಊರಲ್ಲಿ ನೋಡ್ಲಾ,
            ಬೇರೆ ಟ್ರೇಡ್‌ನಲ್ಲಿ ನೋಡ್ಲಾ, ಅಥವಾ ನಿಮಗೆ ಟ್ರೈನಿಂಗ್ ಥರದ ಸಹಾಯ ಬೇಕಾ?"
+        <their work> and <place> are the work and town that were searched, in
+        Kannada; the caller must hear what was looked for.
         This three-way question is ONLY for this case or after a "ಇಲ್ಲ" to the
         other-city offer. If they agree to another place or trade, the new ask
         is searched; read the new list before anyone picks from it.

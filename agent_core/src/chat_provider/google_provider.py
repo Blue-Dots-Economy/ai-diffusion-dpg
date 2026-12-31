@@ -166,6 +166,7 @@ class GoogleChatProvider(ChatProviderBase):
 
         self._primary_model: str = primary_model
         self._timeout_s: float = config["timeout_ms"] / 1000
+        self._temperature: float | None = config.get("temperature")
         self._max_attempts: int = max(1, config["retry_attempts"])
         self._backoff_seconds: list[float] = config.get(
             "retry_backoff_seconds", [0, 0.5, 1.0]
@@ -738,6 +739,8 @@ class GoogleChatProvider(ChatProviderBase):
 
         # --- Max tokens ------------------------------------------------------
         config_kwargs["max_output_tokens"] = request.max_tokens
+        if self._temperature is not None:
+            config_kwargs["temperature"] = self._temperature
 
         # --- Tools -----------------------------------------------------------
         # "none" still sends the declarations (mode NONE): a request whose

@@ -153,6 +153,7 @@ class OpenAIChatProvider(ChatProviderBase):
 
         self._primary_model: str = primary_model
         self._timeout_s: float = config["timeout_ms"] / 1000
+        self._temperature: float | None = config.get("temperature")
         self._max_attempts: int = max(1, config["retry_attempts"])
         self._backoff_seconds: list[float] = config.get(
             "retry_backoff_seconds", [0, 0.5, 1.0]
@@ -653,6 +654,8 @@ class OpenAIChatProvider(ChatProviderBase):
             "messages": wire_messages,
             "timeout": self._timeout_s,
         }
+        if self._temperature is not None:
+            wire["temperature"] = self._temperature
 
         # Tools. "none" still sends the definitions: a request whose messages
         # carry tool calls/results must define the tools they name.

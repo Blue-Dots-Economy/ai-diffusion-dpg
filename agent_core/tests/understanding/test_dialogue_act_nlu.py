@@ -63,6 +63,20 @@ def test_schema_with_no_topics_or_signals():
     schema = build_output_schema(cfg)
     assert schema["properties"]["topic"] == {"type": "null"}
     assert schema["properties"]["signals"]["items"] == {"type": "string"}
+    assert "maxItems" not in schema["properties"]["signals"]
+    assert schema["properties"]["slots"]["maxItems"] == 0
+
+
+def test_schema_caps_every_list():
+    props = build_output_schema(_cfg())["properties"]
+    assert props["acts"]["maxItems"] == 3
+    assert props["slots"]["maxItems"] == 3
+    assert props["signals"]["maxItems"] == 1
+    assert props["extras"]["maxItems"] == 3
+
+
+def test_prompt_states_the_extras_cap():
+    assert "at most 3" in build_system_prompt_text(_cfg())
 
 
 def test_system_prompt_is_static_and_mentions_traps():

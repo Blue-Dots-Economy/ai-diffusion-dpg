@@ -143,6 +143,7 @@ class AnthropicChatProvider(ChatProviderBase):
 
         self._primary_model: str = primary_model
         self._timeout_s: float = config["timeout_ms"] / 1000
+        self._temperature: float | None = config.get("temperature")
         self._max_attempts: int = max(1, config["retry_attempts"])
         self._backoff_seconds: list[float] = config.get(
             "retry_backoff_seconds", [0, 0.5, 1.0]
@@ -628,6 +629,8 @@ class AnthropicChatProvider(ChatProviderBase):
             "messages": [self._message_to_wire(m) for m in request.messages],
             "timeout": self._timeout_s,
         }
+        if self._temperature is not None:
+            wire["temperature"] = self._temperature
 
         if request.system is not None:
             wire["system"] = [

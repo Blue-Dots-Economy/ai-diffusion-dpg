@@ -67,6 +67,8 @@ EXPECTED_PATHS = {
     "preprocessing.nlu_processor.timeout_ms",
     "preprocessing.nlu_processor.retry_attempts",
     "preprocessing.nlu_processor.history_turns",
+    "preprocessing.nlu_processor.temperature",
+    "agent.temperature",
     "entity_to_profile_field",
     "hitl.response_message",
     "channels.voice.system_prompt_suffix",

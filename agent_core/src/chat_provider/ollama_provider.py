@@ -168,6 +168,7 @@ class OllamaChatProvider(ChatProviderBase):
         self._primary_model: str = primary_model
         self._base_url: str = base_url.rstrip("/")  # Remove trailing slash
         self._timeout_s: float = config["timeout_ms"] / 1000
+        self._temperature: float | None = config.get("temperature")
         self._max_attempts: int = max(1, config["retry_attempts"])
         self._backoff_seconds: list[float] = config.get(
             "retry_backoff_seconds", [0, 0.5, 1.0]
@@ -757,6 +758,8 @@ class OllamaChatProvider(ChatProviderBase):
                 "num_predict": request.max_tokens,
             },
         }
+        if self._temperature is not None:
+            wire["options"]["temperature"] = self._temperature
 
         # Tools (if supported by model).
         tools = list(request.tools)
@@ -1041,6 +1044,8 @@ class OllamaChatProvider(ChatProviderBase):
             "messages": wire_messages,
             "timeout": self._timeout_s,
         }
+        if self._temperature is not None:
+            wire["temperature"] = self._temperature
 
         # Tools.
         tools = list(request.tools)

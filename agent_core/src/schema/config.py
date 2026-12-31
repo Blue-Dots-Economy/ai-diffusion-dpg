@@ -213,6 +213,7 @@ class AgentConfig(BaseModel):
     provider: Literal["anthropic", "openai", "ollama", "google"] = "anthropic"
     features: FeaturesConfig = Field(default_factory=FeaturesConfig)
     timeout_ms: int = Field(default=10000, gt=0)
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     predispatch_timeout_ms: int = Field(default=1500, gt=0)
     prompt_session_fields: list[str] = Field(default_factory=list)
     """Session fields rendered into <state> collected (session-bootstrap spec §5.4)."""
@@ -689,6 +690,7 @@ class NLUProcessorConfig(BaseModel):
     log_raw_response: bool = False
     # NLU dialogue-acts spec §7.1, §9.1.
     timeout_ms: int = Field(default=2500, gt=0)
+    temperature: Optional[float] = Field(default=None, ge=0.0, le=2.0)
     retry_attempts: int = Field(default=2, ge=1)
     history_turns: int = Field(default=2, ge=0)
     topics: list[str] = Field(default_factory=list)

@@ -603,3 +603,16 @@ class TestAnthropicRetryOptions:
         resp = p.call(ChatRequest(messages=[Message(role="user", content=[TextBlock(text="hi")])]))
         assert resp.stop_reason == "error"
         assert p._client.messages.create.call_count == 1
+
+
+class TestTemperature:
+    def _req(self) -> ChatRequest:
+        return ChatRequest(messages=[Message(role="user", content=[TextBlock(text="hi")])])
+
+    def test_configured_temperature_is_sent(self):
+        with patch("anthropic.Anthropic"), patch("anthropic.AsyncAnthropic"):
+            p = AnthropicChatProvider({**VALID_CONFIG, "temperature": 0.3})
+        assert p._to_wire(self._req())["temperature"] == 0.3
+
+    def test_unset_temperature_is_not_sent(self):
+        assert "temperature" not in _make_provider()._to_wire(self._req())
